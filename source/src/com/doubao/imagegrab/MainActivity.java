@@ -1,11 +1,14 @@
 package com.doubao.imagegrab;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -18,6 +21,7 @@ import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.util.Base64;
 import android.util.LruCache;
 import android.util.TypedValue;
@@ -70,6 +74,10 @@ public class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
+    private static final String UPDATE_URL_PRIMARY = "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json";
+    private static final String UPDATE_URL_FALLBACK = "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/update.json";
+    private static final String UPDATE_APK_NAME = "update.apk";
+
     private WebView webView;
     private EditText urlInput;
     private ProgressBar progressBar;
@@ -79,6 +87,16 @@ public class MainActivity extends Activity {
     private Button selectAllBtn;
     private Button downloadBtn;
     private Button scrollBtn;
+    private Button updateBtn;
+
+    private long currentVersionCode = 1;
+    private String currentVersionName = "1.0";
+    private boolean checkingUpdate = false;
+    private boolean updateDialogShowing = false;
+    private long updateDownloadId = -1;
+    private File pendingApk = null;
+    private String pendingApkUrlFallback = null;
+    private boolean triedFallback = false;
 
     private final List<Img> images = new ArrayList<>();
     private ImageAdapter adapter;
@@ -108,6 +126,14 @@ public class MainActivity extends Activity {
     private static class Item {
         ImageView img;
         CheckBox cb;
+    }
+
+    private static class UpdateInfo {
+        int versionCode;
+        String versionName;
+        String apkUrl;
+        String apkUrlFallback;
+        String notes = "";
     }
 
     @Override
@@ -331,8 +357,9 @@ public class MainActivity extends Activity {
         bottom.setBackgroundColor(Color.parseColor("#1C1C1E"));
         bottom.setPadding(dp(8), dp(8), dp(8), dp(8));
 
-        Button sniffBtn = mkBtn("抓取本页图片");
-        sniffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        Button sniffBtn = mkBtn("抓取图片");
+        sniffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        sniffBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
         sniffBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -340,22 +367,38 @@ public class MainActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        b1.rightMargin = dp(8);
+        b1.rightMargin = dp(6);
         bottom.addView(sniffBtn, b1);
 
         scrollBtn = mkBtn("自动滚动");
-        scrollBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        scrollBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        scrollBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
         scrollBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleScroll();
             }
         });
-        bottom.addView(scrollBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        b2.rightMargin = dp(6);
+        bottom.addView(scrollBtn, b2);
+
+        updateBtn = mkBtn("检查更新");
+        updateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        updateBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
+        updateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                checkForUpdate(true);
+            }
+        });
+        bottom.addView(updateBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
 
         root.addView(bottom, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         setContentView(root);
+
+        readVersion();
 
         if (Build.VERSION.SDK_INT < 29
                 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -365,6 +408,14 @@ public class MainActivity extends Activity {
         String startUrl = "https://cn.bing.com";
         urlInput.setText(startUrl);
         webView.loadUrl(startUrl);
+
+        // 启动后自动静默检查一次更新
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                checkForUpdate(false);
+            }
+        }, 1800);
     }
 
     // ==================== 基础工具 ====================
@@ -859,6 +910,232 @@ public class MainActivity extends Activity {
         if (scrollBtn != null) scrollBtn.setText("自动滚动");
     }
 
+    // ==================== 版本检查与自动更新 ====================
+
+    private void readVersion() {
+        try {
+            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
+            if (Build.VERSION.SDK_INT >= 28) {
+                currentVersionCode = pi.getLongVersionCode();
+            } else {
+                currentVersionCode = pi.versionCode;
+            }
+            currentVersionName = pi.versionName == null ? "1.0" : pi.versionName;
+        } catch (Exception ignored) {
+        }
+    }
+
+    private String httpGetString(String urlStr, int timeoutMs) {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setConnectTimeout(timeoutMs);
+            c.setReadTimeout(timeoutMs);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", ua);
+            c.setRequestProperty("Accept", "application/json, text/plain, */*");
+            if (c.getResponseCode() / 100 != 2) return null;
+            try (InputStream in = c.getInputStream(); ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) {
+                    bo.write(buf, 0, n);
+                    if (bo.size() > 256 * 1024) break;
+                }
+                return new String(bo.toByteArray(), "UTF-8");
+            }
+        } catch (Throwable t) {
+            return null;
+        } finally {
+            if (c != null) c.disconnect();
+        }
+    }
+
+    private UpdateInfo fetchLatest() {
+        String[] urls = new String[]{UPDATE_URL_PRIMARY, UPDATE_URL_FALLBACK};
+        for (String u : urls) {
+            String body = httpGetString(u + "?t=" + System.currentTimeMillis(), 8000);
+            if (body == null) continue;
+            try {
+                JSONObject o = new JSONObject(body);
+                UpdateInfo info = new UpdateInfo();
+                info.versionCode = o.optInt("versionCode", 0);
+                info.versionName = o.optString("versionName", "");
+                info.apkUrl = o.optString("apkUrl", "");
+                info.apkUrlFallback = o.optString("apkUrlFallback", "");
+                info.notes = o.optString("notes", "");
+                if (info.versionCode > 0 && !info.versionName.isEmpty() && !info.apkUrl.isEmpty()) {
+                    return info;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return null;
+    }
+
+    private void checkForUpdate(final boolean manual) {
+        if (checkingUpdate) return;
+        checkingUpdate = true;
+        if (manual && updateBtn != null) updateBtn.setText("检查中…");
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final UpdateInfo info = fetchLatest();
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        checkingUpdate = false;
+                        if (updateBtn != null) updateBtn.setText("检查更新");
+                        if (info == null) {
+                            if (manual) toast("检查更新失败，请检查网络后重试");
+                            return;
+                        }
+                        if (info.versionCode > currentVersionCode) {
+                            if (updateBtn != null) updateBtn.setText("有新版 v" + info.versionName);
+                            showUpdateDialog(info);
+                        } else if (manual) {
+                            toast("已是最新版本 v" + currentVersionName);
+                        }
+                    }
+                });
+            }
+        }, "update-check");
+        t.start();
+    }
+
+    private void showUpdateDialog(final UpdateInfo info) {
+        if (isFinishing() || updateDialogShowing) return;
+        updateDialogShowing = true;
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.isEmpty()) notes = "修复问题并改进体验";
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("发现新版本 v" + info.versionName);
+        b.setMessage("当前版本 v" + currentVersionName + "\n\n更新内容：\n" + notes);
+        b.setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                startUpdateDownload(info);
+            }
+        });
+        b.setNegativeButton("稍后", null);
+        b.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                updateDialogShowing = false;
+            }
+        });
+        b.show();
+    }
+
+    private void startUpdateDownload(final UpdateInfo info) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                toast("系统下载服务不可用");
+                return;
+            }
+            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (dir != null) {
+                File old = new File(dir, UPDATE_APK_NAME);
+                if (old.exists()) old.delete();
+            }
+            triedFallback = false;
+            pendingApkUrlFallback = info.apkUrlFallback;
+            enqueueUpdate(info.apkUrl);
+        } catch (Exception e) {
+            toast("启动更新失败");
+        }
+    }
+
+    private void enqueueUpdate(String url) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.addRequestHeader("User-Agent", ua);
+            req.setTitle("网页抓图更新包");
+            req.setDescription("正在下载新版本");
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, UPDATE_APK_NAME);
+            updateDownloadId = dm.enqueue(req);
+            toast("开始下载更新包…");
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    pollUpdateDownload();
+                }
+            }, 1000);
+        } catch (Exception e) {
+            toast("开始下载更新失败");
+        }
+    }
+
+    private void pollUpdateDownload() {
+        if (updateDownloadId < 0) return;
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            DownloadManager.Query q = new DownloadManager.Query();
+            q.setFilterById(updateDownloadId);
+            android.database.Cursor c = dm.query(q);
+            if (c == null) return;
+            try {
+                if (c.moveToFirst()) {
+                    int statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS);
+                    int status = statusIdx >= 0 ? c.getInt(statusIdx) : -1;
+                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                        File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                        File apk = dir == null ? null : new File(dir, UPDATE_APK_NAME);
+                        if (apk != null && apk.exists() && apk.length() > 0) {
+                            installApk(apk);
+                        } else {
+                            toast("更新包下载异常");
+                        }
+                        return;
+                    } else if (status == DownloadManager.STATUS_FAILED) {
+                        if (!triedFallback && pendingApkUrlFallback != null && !pendingApkUrlFallback.isEmpty()) {
+                            triedFallback = true;
+                            enqueueUpdate(pendingApkUrlFallback);
+                            return;
+                        }
+                        toast("更新包下载失败，请稍后重试");
+                        return;
+                    }
+                }
+            } finally {
+                c.close();
+            }
+            mainHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    pollUpdateDownload();
+                }
+            }, 800);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void installApk(File apk) {
+        try {
+            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+                pendingApk = apk;
+                toast("请允许“网页抓图”安装应用，返回后会自动继续");
+                Intent it = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
+                startActivity(it);
+                return;
+            }
+            pendingApk = null;
+            Uri uri = Uri.parse("content://com.doubao.imagegrab.files/" + apk.getName());
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(install);
+        } catch (Exception e) {
+            toast("无法启动安装界面，更新包位于：" + apk.getAbsolutePath());
+        }
+    }
+
     // ==================== 生命周期 ====================
 
     @Override
@@ -878,6 +1155,15 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
+        // 用户从“允许安装未知应用”设置页返回后，自动继续安装
+        if (pendingApk != null) {
+            boolean canInstall = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
+            if (canInstall) {
+                File f = pendingApk;
+                pendingApk = null;
+                installApk(f);
+            }
+        }
     }
 
     @Override
