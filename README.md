@@ -68,8 +68,12 @@ App 只认 `update.json`，发新版按这 4 步：
 {
   "versionCode": 3,
   "versionName": "1.2",
-  "apkUrl": "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.2.apk",
-  "apkUrlFallback": "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.2.apk",
+  "apkUrls": [
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.2.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.2.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.2.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.2.apk"
+  ],
   "notes": "这一版改了什么，写在这里，会显示在更新弹窗里"
 }
 ```
@@ -78,7 +82,8 @@ App 只认 `update.json`，发新版按这 4 步：
 
 说明：
 
-- jsDelivr 的 `@main` 地址有缓存，刚推上去可能几分钟后才更新；急的话到 jsDelivr 官网 Purge 一下，或让用户重试（备用线路 GitHub raw 不带缓存）。
+- `update.json` 和 `apkUrls` 都配置了多条线路：App 读清单时按 gcore → fastly → cdn → raw 依次尝试，下载 APK 失败也会自动切换到下一个地址（兼容旧字段 `apkUrl` / `apkUrlFallback`）。
+- jsDelivr 的 `@main` 地址有缓存，刚推上去可能几分钟后才更新；急的话到 jsDelivr 官网 Purge 一下（或改用带版本 tag 的 URL），GitHub raw 线路不带缓存。
 - 必须用同一个 `keystore/imagegrab-release.jks` 签名，否则系统会拒绝覆盖安装。
 
 ## 自己改代码 / 重新编译

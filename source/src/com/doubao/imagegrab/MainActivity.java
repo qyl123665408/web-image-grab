@@ -74,8 +74,12 @@ public class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
-    private static final String UPDATE_URL_PRIMARY = "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json";
-    private static final String UPDATE_URL_FALLBACK = "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/update.json";
+    private static final String[] UPDATE_URLS = new String[]{
+            "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json",
+            "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json",
+            "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json",
+            "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/update.json"
+    };
     private static final String UPDATE_APK_NAME = "update.apk";
 
     private WebView webView;
@@ -95,8 +99,8 @@ public class MainActivity extends Activity {
     private boolean updateDialogShowing = false;
     private long updateDownloadId = -1;
     private File pendingApk = null;
-    private String pendingApkUrlFallback = null;
-    private boolean triedFallback = false;
+    private List<String> pendingApkUrls = new ArrayList<>();
+    private int pendingApkUrlIndex = 0;
 
     private final List<Img> images = new ArrayList<>();
     private ImageAdapter adapter;
@@ -131,8 +135,7 @@ public class MainActivity extends Activity {
     private static class UpdateInfo {
         int versionCode;
         String versionName;
-        String apkUrl;
-        String apkUrlFallback;
+        List<String> apkUrls = new ArrayList<>();
         String notes = "";
     }
 
@@ -952,8 +955,7 @@ public class MainActivity extends Activity {
     }
 
     private UpdateInfo fetchLatest() {
-        String[] urls = new String[]{UPDATE_URL_PRIMARY, UPDATE_URL_FALLBACK};
-        for (String u : urls) {
+        for (String u : UPDATE_URLS) {
             String body = httpGetString(u + "?t=" + System.currentTimeMillis(), 8000);
             if (body == null) continue;
             try {
@@ -961,10 +963,21 @@ public class MainActivity extends Activity {
                 UpdateInfo info = new UpdateInfo();
                 info.versionCode = o.optInt("versionCode", 0);
                 info.versionName = o.optString("versionName", "");
-                info.apkUrl = o.optString("apkUrl", "");
-                info.apkUrlFallback = o.optString("apkUrlFallback", "");
                 info.notes = o.optString("notes", "");
-                if (info.versionCode > 0 && !info.versionName.isEmpty() && !info.apkUrl.isEmpty()) {
+                JSONArray arr = o.optJSONArray("apkUrls");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        String s = arr.optString(i, "");
+                        if (!s.isEmpty()) info.apkUrls.add(s);
+                    }
+                }
+                if (info.apkUrls.isEmpty()) {
+                    String a = o.optString("apkUrl", "");
+                    if (!a.isEmpty()) info.apkUrls.add(a);
+                    String b = o.optString("apkUrlFallback", "");
+                    if (!b.isEmpty()) info.apkUrls.add(b);
+                }
+                if (info.versionCode > 0 && !info.versionName.isEmpty() && !info.apkUrls.isEmpty()) {
                     return info;
                 }
             } catch (Exception ignored) {
@@ -1039,9 +1052,9 @@ public class MainActivity extends Activity {
                 File old = new File(dir, UPDATE_APK_NAME);
                 if (old.exists()) old.delete();
             }
-            triedFallback = false;
-            pendingApkUrlFallback = info.apkUrlFallback;
-            enqueueUpdate(info.apkUrl);
+            pendingApkUrls = new ArrayList<>(info.apkUrls);
+            pendingApkUrlIndex = 0;
+            enqueueUpdate(pendingApkUrls.get(0));
         } catch (Exception e) {
             toast("启动更新失败");
         }
@@ -1094,9 +1107,9 @@ public class MainActivity extends Activity {
                         }
                         return;
                     } else if (status == DownloadManager.STATUS_FAILED) {
-                        if (!triedFallback && pendingApkUrlFallback != null && !pendingApkUrlFallback.isEmpty()) {
-                            triedFallback = true;
-                            enqueueUpdate(pendingApkUrlFallback);
+                        if (pendingApkUrlIndex + 1 < pendingApkUrls.size()) {
+                            pendingApkUrlIndex++;
+                            enqueueUpdate(pendingApkUrls.get(pendingApkUrlIndex));
                             return;
                         }
                         toast("更新包下载失败，请稍后重试");
