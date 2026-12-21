@@ -4,15 +4,15 @@
 
 > Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), pick what you want, and batch-download to your gallery. Also supports in-app self-update via `update.json`. No third-party libraries, no telemetry.
 
-**当前版本：v1.1**（versionCode 2）
+**当前版本：v1.1.1**（versionCode 3）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.1.apk`**（历史版本 `apk/WebImageGrab-v1.0.apk`）
+- 最新安装包：**`apk/WebImageGrab-v1.1.1.apk`**（历史版本 `apk/WebImageGrab-v1.0.apk`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
 - 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 40 KB。
 
-> ⚠️ v1.0 与 v1.1 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装 v1.1。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装。
+> ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装 v1.1.1。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装。
 
 ## 功能
 
@@ -40,7 +40,7 @@
 
 ```
 apk/
-  WebImageGrab-v1.1.apk        最新安装包
+  WebImageGrab-v1.1.1.apk      最新安装包
   WebImageGrab-v1.0.apk        首个版本
 update.json                   应用内更新清单（App 启动时读取）
 README.md
@@ -85,6 +85,7 @@ App 只认 `update.json`，发新版按这 4 步：
 - `update.json` 和 `apkUrls` 都配置了多条线路：App 读清单时按 gcore → fastly → cdn → raw 依次尝试，下载 APK 失败也会自动切换到下一个地址（兼容旧字段 `apkUrl` / `apkUrlFallback`）。
 - jsDelivr 的 `@main` 地址有缓存，刚推上去可能几分钟后才更新；急的话到 jsDelivr 官网 Purge 一下（或改用带版本 tag 的 URL），GitHub raw 线路不带缓存。
 - 必须用同一个 `keystore/imagegrab-release.jks` 签名，否则系统会拒绝覆盖安装。
+- 每个版本请使用独立的 APK 文件名（如 `WebImageGrab-v1.2.apk`），不要覆盖旧文件：jsDelivr 会按路径缓存 `@main` 内容，覆盖同名文件会在一段时间内下载到旧包。
 
 ## 自己改代码 / 重新编译
 
@@ -104,6 +105,7 @@ App 只认 `update.json`，发新版按这 4 步：
 
 ## 更新记录
 
+- **v1.1.1**：修复 jsDelivr 对同名文件缓存导致取到旧包的问题，改为每个版本独立文件名；检查更新与下载均多线路自动切换（gcore / fastly / cdn.jsdelivr + GitHub raw）。
 - **v1.1**：新增启动自动检查更新 + 底部「检查更新」按钮；应用内下载更新包并拉起安装；`update.json` 清单与 `keystore/` 固定签名密钥；构建脚本改为相对路径。
 - **v1.0**：首个版本，内置浏览器 + 一键抓图 + 自动滚动 + 批量下载。
 
