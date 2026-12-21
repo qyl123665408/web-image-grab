@@ -66,8 +66,10 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
 
@@ -954,36 +956,83 @@ public class MainActivity extends Activity {
         }
     }
 
-    private UpdateInfo fetchLatest() {
-        for (String u : UPDATE_URLS) {
-            String body = httpGetString(u + "?t=" + System.currentTimeMillis(), 8000);
-            if (body == null) continue;
-            try {
-                JSONObject o = new JSONObject(body);
-                UpdateInfo info = new UpdateInfo();
-                info.versionCode = o.optInt("versionCode", 0);
-                info.versionName = o.optString("versionName", "");
-                info.notes = o.optString("notes", "");
-                JSONArray arr = o.optJSONArray("apkUrls");
-                if (arr != null) {
-                    for (int i = 0; i < arr.length(); i++) {
-                        String s = arr.optString(i, "");
-                        if (!s.isEmpty()) info.apkUrls.add(s);
-                    }
+    private UpdateInfo parseUpdate(String body) {
+        if (body == null) return null;
+        try {
+            JSONObject o = new JSONObject(body);
+            UpdateInfo info = new UpdateInfo();
+            info.versionCode = o.optInt("versionCode", 0);
+            info.versionName = o.optString("versionName", "");
+            info.notes = o.optString("notes", "");
+            JSONArray arr = o.optJSONArray("apkUrls");
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    String s = arr.optString(i, "");
+                    if (!s.isEmpty()) info.apkUrls.add(s);
                 }
-                if (info.apkUrls.isEmpty()) {
-                    String a = o.optString("apkUrl", "");
-                    if (!a.isEmpty()) info.apkUrls.add(a);
-                    String b = o.optString("apkUrlFallback", "");
-                    if (!b.isEmpty()) info.apkUrls.add(b);
-                }
-                if (info.versionCode > 0 && !info.versionName.isEmpty() && !info.apkUrls.isEmpty()) {
-                    return info;
-                }
-            } catch (Exception ignored) {
             }
+            if (info.apkUrls.isEmpty()) {
+                String a = o.optString("apkUrl", "");
+                if (!a.isEmpty()) info.apkUrls.add(a);
+                String b = o.optString("apkUrlFallback", "");
+                if (!b.isEmpty()) info.apkUrls.add(b);
+            }
+            if (info.versionCode > 0 && !info.versionName.isEmpty() && !info.apkUrls.isEmpty()) {
+                return info;
+            }
+        } catch (Exception ignored) {
         }
         return null;
+    }
+
+    /**
+     * 同时请求所有更新源并取版本号最高的一份。
+     * 原因：jsDelivr 各节点对 @main 的缓存刷新时间不一致，单线返回的可能是旧清单，
+     * 只取第一条线路会导致新版本发布后迟迟检测不到。
+     */
+    private UpdateInfo fetchLatest() {
+        final int n = UPDATE_URLS.length;
+        final UpdateInfo[] results = new UpdateInfo[n];
+        final CountDownLatch latch = new CountDownLatch(n);
+        final long[] firstHitAt = new long[]{0L};
+        for (int i = 0; i < n; i++) {
+            final int idx = i;
+            final String u = UPDATE_URLS[i];
+            Thread th = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        UpdateInfo info = parseUpdate(httpGetString(u + "?t=" + System.currentTimeMillis(), 7000));
+                        results[idx] = info;
+                        if (info != null) {
+                            synchronized (firstHitAt) {
+                                if (firstHitAt[0] == 0L) firstHitAt[0] = System.currentTimeMillis();
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    } finally {
+                        latch.countDown();
+                    }
+                }
+            }, "update-fetch-" + i);
+            th.setDaemon(true);
+            th.start();
+        }
+        long start = System.currentTimeMillis();
+        try {
+            while (latch.getCount() > 0 && System.currentTimeMillis() - start < 9000) {
+                if (latch.await(200, TimeUnit.MILLISECONDS)) break;
+                long hit = firstHitAt[0];
+                // 已有线路返回结果后，再给其余线路最多 3 秒收尾，避免被最慢的线路拖住
+                if (hit != 0L && System.currentTimeMillis() - hit > 3000) break;
+            }
+        } catch (InterruptedException ignored) {
+        }
+        UpdateInfo best = null;
+        for (UpdateInfo info : results) {
+            if (info != null && (best == null || info.versionCode > best.versionCode)) best = info;
+        }
+        return best;
     }
 
     private void checkForUpdate(final boolean manual) {
