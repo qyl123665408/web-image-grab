@@ -1,0 +1,27 @@
+# 编译产物
+*.apk
+!网页抓图-v1.0.apk
+*.aab
+*.idsig
+*.jks
+*.keystore
+*.dex
+build/
+out/
+gen/
+classes/
+dex/
+unaligned.apk
+aligned.apk
+base.apk
+
+# IDE
+.idea/
+*.iml
+.gradle/
+local.properties
+.vscode/
+
+# 系统文件
+.DS_Store
+Thumbs.db
