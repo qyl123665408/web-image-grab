@@ -76,10 +76,13 @@ public class MainActivity extends Activity {
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
+    // 清单地址用 jsDelivr 的 @latest（解析到最新 Release 标签），而不是 @main：
+    // @main 在各 CDN 节点的缓存要很久才刷新，曾出现全线路停在几个版本前的情况；
+    // @latest 指向的是不可变的标签快照，新发 Release 后很快就能取到新清单。
     private static final String[] UPDATE_URLS = new String[]{
-            "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json",
-            "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json",
-            "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/update.json",
+            "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@latest/update.json",
+            "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@latest/update.json",
+            "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@latest/update.json",
             "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/update.json"
     };
     private static final String UPDATE_APK_NAME = "update.apk";

@@ -4,15 +4,15 @@
 
 > Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), pick what you want, and batch-download to your gallery. Also supports in-app self-update via `update.json`. No third-party libraries, no telemetry.
 
-**当前版本：v1.1.2**（versionCode 4）
+**当前版本：v1.1.3**（versionCode 5）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.1.2.apk`**（历史版本 `apk/WebImageGrab-v1.1.1.apk`、`apk/WebImageGrab-v1.0.apk`）
+- 最新安装包：**`apk/WebImageGrab-v1.1.3.apk`**（历史版本 `apk/WebImageGrab-v1.1.2.apk`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
 - 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 40 KB。
 
-> ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装 v1.1.2。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装。
+> ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装 v1.1.3。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装。
 
 ## 功能
 
@@ -23,7 +23,7 @@
 - **防盗链处理**：下载时自动带上页面的 `Referer`、`Cookie` 与浏览器 UA；缩略图加载同理。
 - **保存位置**：系统相册 / `Pictures/WebImageCatcher` 文件夹。
 - **自动检查更新（v1.1 新增）**：
-  - 每次启动后静默请求 `update.json`：同时查询 jsDelivr gcore / fastly / cdn 与 GitHub raw 四条线路，取 `versionCode` 最高的一份（避免某条 CDN 缓存滞后把新版漏掉），大于当前版本即弹窗提示「发现新版本」+ 更新说明；
+  - 每次启动后静默请求 `update.json`：同时查询 jsDelivr gcore / fastly / cdn（均走 `@latest`，即最新 Release 标签）与 GitHub raw（`main` 分支）四条线路，取 `versionCode` 最高的一份，大于当前版本即弹窗提示「发现新版本」+ 更新说明；
   - 点「立即更新」→ 用系统 DownloadManager 下载 APK（带通知，失败自动换备用地址）→ 下载完成后自动拉起系统安装界面；
   - 首次会跳到「允许安装未知应用」设置页，允许后返回自动继续安装；
   - 底部栏的「检查更新」按钮可随时手动检查，有新版时按钮显示 `有新版 vX.Y`。
@@ -40,7 +40,8 @@
 
 ```
 apk/
-  WebImageGrab-v1.1.2.apk      最新安装包
+  WebImageGrab-v1.1.3.apk      最新安装包
+  WebImageGrab-v1.1.2.apk      多线路并发检查
   WebImageGrab-v1.1.1.apk      自动更新首版
   WebImageGrab-v1.0.apk        首个版本
 update.json                   应用内更新清单（App 启动时读取）
@@ -83,7 +84,8 @@ App 只认 `update.json`，发新版按这 4 步：
 
 说明：
 
-- `update.json` 和 `apkUrls` 都配置了多条线路：App 读清单时同时请求 gcore / fastly / cdn / raw，取版本号最高的一份（单线缓存滞后不影响）；下载 APK 失败自动切换到下一个地址（兼容旧字段 `apkUrl` / `apkUrlFallback`）。
+- `update.json` 和 `apkUrls` 都配置了多条线路：App 读清单时同时请求 gcore / fastly / cdn / raw，取版本号最高的一份；下载 APK 失败自动切换到下一个地址（兼容旧字段 `apkUrl` / `apkUrlFallback`）。
+- 清单地址用的是 jsDelivr 的 `@latest`（解析到最新 GitHub Release 标签），**所以每次发版除了 push，还必须到 GitHub 建一个与 `versionName` 同名的 Release（如 `v1.1.3`），并把 `update.json` 附在 Release 里**——否则 `@latest` 仍指向旧标签。`apkUrls` 仍用 `@main` + 每版独立文件名（新文件名没有历史缓存，能立刻下载）。
 - jsDelivr 的 `@main` 地址有缓存，刚推上去可能几分钟后才更新；急的话到 jsDelivr 官网 Purge 一下（或改用带版本 tag 的 URL），GitHub raw 线路不带缓存。
 - 必须用同一个 `keystore/imagegrab-release.jks` 签名，否则系统会拒绝覆盖安装。
 - 每个版本请使用独立的 APK 文件名（如 `WebImageGrab-v1.2.apk`），不要覆盖旧文件：jsDelivr 会按路径缓存 `@main` 内容，覆盖同名文件会在一段时间内下载到旧包。
@@ -106,6 +108,7 @@ App 只认 `update.json`，发新版按这 4 步：
 
 ## 更新记录
 
+- **v1.1.3**：更新清单地址从 `@main` 改为 jsDelivr `@latest`（最新 Release 标签）——`@main` 的 CDN 缓存会滞后数小时甚至回退到更旧的版本，`@latest` 指向不可变标签快照，发 Release 后立刻生效；并同步创建 GitHub Release `v1.1.2` / `v1.1.3`。
 - **v1.1.2**：修复 jsDelivr 各节点缓存不同步导致检测不到新版的问题——检查更新改为多条线路并发查询、取版本号最高的一份；有结果后再等其余线路最多 3 秒，兼顾速度和完整性。
 - **v1.1.1**：修复 jsDelivr 对同名文件缓存导致取到旧包的问题，改为每个版本独立文件名；检查更新与下载均多线路自动切换（gcore / fastly / cdn.jsdelivr + GitHub raw）。
 - **v1.1**：新增启动自动检查更新 + 底部「检查更新」按钮；应用内下载更新包并拉起安装；`update.json` 清单与 `keystore/` 固定签名密钥；构建脚本改为相对路径。
