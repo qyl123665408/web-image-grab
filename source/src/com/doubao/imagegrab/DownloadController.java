@@ -61,7 +61,18 @@ public class DownloadController {
         public int failed = 0;
         public int running = 0;
         public int waiting = 0;
+        // v1.3.0：批次类型（相册 / ZIP）、自定义名称、ZIP 状态与打包进度
+        public int type = DownloadStore.TYPE_ALBUM;
+        public String baseName = "";
+        public int startNum = 1;
+        public String destUri = "";
+        public int state = 0;
+        public String stateMsg = "";
+        public int packed = 0;
+        public int skipped = 0;
         public List<DownloadStore.Task> tasks = new ArrayList<>();
+        /** 仍在进行或有待处理失败项的批次（下载面板顶部汇总） */
+        public List<DownloadStore.Batch> ongoing = new ArrayList<>();
     }
 
     public interface HistoryCallback {
@@ -82,6 +93,7 @@ public class DownloadController {
     private final Context app;
     private final DownloadStore store;
     private final DownloadManager dm;
+    private final ZipExportController zip;
     private final Handler main = new Handler(Looper.getMainLooper());
     /** 控制线程：建批次、提交、轮询、重试调度都在这条线程里串行执行 */
     private final ExecutorService control = Executors.newSingleThreadExecutor();
@@ -119,6 +131,22 @@ public class DownloadController {
         this.app = context.getApplicationContext();
         this.store = new DownloadStore(app);
         this.dm = (DownloadManager) app.getSystemService(Context.DOWNLOAD_SERVICE);
+        this.zip = new ZipExportController(app, store, new ZipExportController.Host() {
+            @Override
+            public void onZipChanged() {
+                requestSnapshot();
+            }
+
+            @Override
+            public void message(String msg) {
+                postMessage(msg);
+            }
+
+            @Override
+            public String userAgent() {
+                return ua;
+            }
+        });
     }
 
     public void setListener(Listener l) {
@@ -169,6 +197,7 @@ public class DownloadController {
         main.removeCallbacks(pollTask);
         control.shutdownNow();
         workers.shutdownNow();
+        zip.shutdown();
         try {
             store.close();
         } catch (Throwable ignored) {
@@ -220,12 +249,14 @@ public class DownloadController {
     }
 
     /**
-     * 提交一批下载。点击后立即返回（不阻塞主线程），建批次、暂存数据、分发下载都在控制线程完成。
+     * 提交一批「批量保存到相册」任务。点击后立即返回（不阻塞主线程），
+     * 建批次、按确认后的顺序生成文件名、暂存内嵌数据、分发下载都在控制线程完成。
      */
-    public void submitBatch(final List<ImageItem> items, final String pageUrl, final String title) {
+    public void submitAlbum(final List<ImageItem> items, final String baseName, final int startNum,
+                            final String pageUrl, final String title) {
         if (items == null || items.isEmpty()) return;
         if (!submitting.compareAndSet(false, true)) {
-            postMessage("正在创建下载任务，请稍候…");
+            postMessage("正在创建保存任务，请稍候…");
             return;
         }
         final List<ImageItem> copy = new ArrayList<>(items);
@@ -233,9 +264,9 @@ public class DownloadController {
             @Override
             public void run() {
                 try {
-                    createAndDispatchLocked(copy, pageUrl, title);
+                    createAlbumBatchLocked(copy, baseName, startNum, pageUrl, title);
                 } catch (Throwable t) {
-                    postMessage("创建下载任务失败：" + brief(t));
+                    postMessage("创建保存任务失败：" + brief(t));
                 } finally {
                     submitting.set(false);
                 }
@@ -243,23 +274,54 @@ public class DownloadController {
         });
     }
 
-    private void createAndDispatchLocked(List<ImageItem> items, String pageUrl, String title) {
+    /**
+     * 提交一批「导出 ZIP」任务：每张图先由 ZipExportController 下载/解码到私有暂存区，
+     * 全部就绪后按 seq 顺序流式写入 destUri（系统文件选择器指定的目标文件）。
+     */
+    public void submitZip(final List<ImageItem> items, final String baseName, final int startNum,
+                          final String destUri, final String pageUrl, final String title) {
+        if (items == null || items.isEmpty()) return;
+        if (!submitting.compareAndSet(false, true)) {
+            postMessage("正在创建导出任务，请稍候…");
+            return;
+        }
+        final List<ImageItem> copy = new ArrayList<>(items);
+        control.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    createZipBatchLocked(copy, baseName, startNum, destUri, pageUrl, title);
+                } catch (Throwable t) {
+                    postMessage("创建导出任务失败：" + brief(t));
+                } finally {
+                    submitting.set(false);
+                }
+            }
+        });
+    }
+
+    private void createAlbumBatchLocked(List<ImageItem> items, String baseName, int startNum,
+                                        String pageUrl, String title) {
         long now = System.currentTimeMillis();
-        long batchId = store.createBatch(pageUrl, title, now);
+        long batchId = store.createBatch(DownloadStore.TYPE_ALBUM, pageUrl, title, baseName, startNum, "", now);
         if (batchId < 0) {
             postMessage("创建下载批次失败");
             return;
         }
-        Set<String> used = store.getBatchNames(batchId);
         File pendingDir = new File(app.getFilesDir(), "pending");
         if (!pendingDir.exists()) //noinspection ResultOfMethodCallIgnored
             pendingDir.mkdirs();
+        int width = FileNameGenerator.numberWidth(startNum, items.size());
         int idx = 0;
         List<Long> ids = new ArrayList<>();
         for (ImageItem it : items) {
             idx++;
+            int number = startNum + idx - 1;
             String url = it.url == null ? "" : it.url;
+            String ext = FileNameGenerator.extFor(it);
             DownloadStore.Seed seed = new DownloadStore.Seed();
+            seed.seq = idx;
+            seed.name = FileNameGenerator.fileName(baseName, number, width, ext);
             if (url.startsWith("data:")) {
                 seed.kind = DownloadStore.KIND_DATA;
                 String mime = "image/png";
@@ -272,9 +334,6 @@ public class DownloadController {
                     }
                 } catch (Throwable ignored) {
                 }
-                String ext = Util.extFromMime(mime);
-                if (ext.isEmpty()) ext = ".png";
-                seed.name = Util.uniqueName("img_" + now + "_" + idx + ext, used);
                 seed.mime = mime;
                 seed.url = "data:" + mime + "…(内嵌图片)";
                 File pf = new File(pendingDir, "payload_" + batchId + "_" + idx + ".dat");
@@ -294,8 +353,6 @@ public class DownloadController {
                 // 目标地址自身域名的 Cookie 非空 → 视为需要登录凭据，走应用内流式下载；
                 // 否则走系统 DownloadManager（不附带任何页面 Cookie）。
                 seed.kind = needCred ? DownloadStore.KIND_INAPP : DownloadStore.KIND_DM;
-                String baseName = Util.fileNameFromUrl(url, null, now);
-                seed.name = Util.uniqueName(baseName, used);
                 seed.mime = Util.mimeFromName(seed.name);
                 if (seed.mime == null) seed.mime = "image/jpeg";
                 seed.url = url;
@@ -306,7 +363,7 @@ public class DownloadController {
             if (id > 0) ids.add(id);
         }
         if (ids.isEmpty()) {
-            postMessage("没有可下载的图片");
+            postMessage("没有可保存的图片");
             return;
         }
         displayBatchId = batchId;
@@ -315,6 +372,74 @@ public class DownloadController {
         for (Long id : ids) {
             dispatchLocked(id);
         }
+        postSnapshotLocked(batchId);
+    }
+
+    private void createZipBatchLocked(List<ImageItem> items, String baseName, int startNum,
+                                      String destUri, String pageUrl, String title) {
+        long now = System.currentTimeMillis();
+        long batchId = store.createBatch(DownloadStore.TYPE_ZIP, pageUrl, title, baseName, startNum,
+                destUri == null ? "" : destUri, now);
+        if (batchId < 0) {
+            postMessage("创建导出批次失败");
+            return;
+        }
+        File pendingDir = new File(app.getFilesDir(), "pending");
+        if (!pendingDir.exists()) //noinspection ResultOfMethodCallIgnored
+            pendingDir.mkdirs();
+        int width = FileNameGenerator.numberWidth(startNum, items.size());
+        int idx = 0;
+        List<Long> ids = new ArrayList<>();
+        for (ImageItem it : items) {
+            idx++;
+            int number = startNum + idx - 1;
+            String url = it.url == null ? "" : it.url;
+            String ext = FileNameGenerator.extFor(it);
+            DownloadStore.Seed seed = new DownloadStore.Seed();
+            seed.seq = idx;
+            seed.name = FileNameGenerator.fileName(baseName, number, width, ext);
+            seed.staging = ZipExportController.stageFile(app, batchId, idx, url).getAbsolutePath();
+            if (url.startsWith("data:")) {
+                seed.kind = DownloadStore.KIND_DATA;
+                String mime = "image/png";
+                try {
+                    int comma = url.indexOf(',');
+                    if (comma > 5) {
+                        String meta = url.substring(5, comma);
+                        String m = meta.split(";")[0].trim();
+                        if (!m.isEmpty()) mime = m;
+                    }
+                } catch (Throwable ignored) {
+                }
+                seed.mime = mime;
+                seed.url = "data:" + mime + "…(内嵌图片)";
+                File pf = new File(pendingDir, "payload_" + batchId + "_" + idx + ".dat");
+                try {
+                    writeText(pf, url);
+                    seed.payload = pf.getAbsolutePath();
+                } catch (Throwable t) {
+                    seed.payload = "";
+                }
+            } else if (url.startsWith("http://") || url.startsWith("https://")) {
+                // ZIP 全部由应用内流式下载到私有暂存区（普通地址与带登录凭据地址统一处理）
+                seed.kind = DownloadStore.KIND_INAPP;
+                seed.mime = Util.mimeFromName(seed.name);
+                if (seed.mime == null) seed.mime = "image/jpeg";
+                seed.url = url;
+            } else {
+                continue;
+            }
+            long id = store.addTask(batchId, seed, now);
+            if (id > 0) ids.add(id);
+        }
+        if (ids.isEmpty()) {
+            postMessage("没有可导出的图片");
+            return;
+        }
+        displayBatchId = batchId;
+        postBatchCreated(batchId);
+        postSnapshotLocked(batchId);
+        zip.startBatch(batchId);
         postSnapshotLocked(batchId);
     }
 
@@ -588,9 +713,7 @@ public class DownloadController {
                 if (t.retries < 2) {
                     final int nr = t.retries + 1;
                     long delay = nr == 1 ? 2000 : 8000;
-                    // 重试时给文件名加 _rN 后缀，避免和上次失败残留的文件冲突
-                    String newName = Util.withSuffix(t.name, "_r" + nr);
-                    store.updateName(t.id, newName);
+                    // v1.3.0：重试时保留原始文件名与顺序号（失败的半成品已清理，不再追加 _rN）
                     store.setDmId(t.id, -1);
                     store.updateStatusRetries(t.id, DownloadStore.ST_WAITING, "等待重试（第 " + nr + " 次）", nr);
                     requestSnapshot();
@@ -637,40 +760,53 @@ public class DownloadController {
         }
     }
 
-    /** 一键重试某批次的失败项（已成功的不会重新下载）。 */
+    /** 一键重试某批次的失败项（已成功的不会重新下载）；ZIP 批次交给 ZipExportController。 */
     public void retryFailed(final long batchId) {
         control.execute(new Runnable() {
             @Override
             public void run() {
                 try {
+                    if (store.getBatchType(batchId) == DownloadStore.TYPE_ZIP) {
+                        zip.retryFailed(batchId);
+                        return;
+                    }
                     List<DownloadStore.Task> failed = store.getFailedTasks(batchId);
                     if (failed.isEmpty()) {
                         postMessage("没有失败的任务需要重试");
                         return;
                     }
                     for (DownloadStore.Task t : failed) {
-                        store.setDmId(t.id, -1);
-                        store.updateStatusRetries(t.id, DownloadStore.ST_QUEUED, "", 0);
-                        // 重试前把文件名换成唯一的新名字（同批次内不冲突）
-                        Set<String> used = store.getBatchNames(t.batchId);
-                        String candidate = Util.withSuffix(t.name, "_retry");
-                        int k = 2;
-                        while (used.contains(candidate) && !candidate.equals(t.name)) {
-                            candidate = Util.withSuffix(t.name, "_retry" + k);
-                            k++;
-                        }
-                        if (!candidate.equals(t.name) && !used.contains(candidate)) {
-                            store.updateName(t.id, candidate);
-                        }
+                        // 保留原始序号与文件名（v1.3.0 统一命名后不再追加 _retry 后缀）
+                        store.resetForRetry(t.id);
                         dispatchLocked(t.id);
                     }
-                    postMessage("已重新提交 " + failed.size() + " 个失败任务");
+                    postMessage("已重新提交 " + failed.size() + " 个失败任务（保留原有序号）");
                     postSnapshotLocked(batchId);
                 } catch (Throwable e) {
                     postMessage("重试失败：" + brief(e));
                 }
             }
         });
+    }
+
+    /** ZIP：存储空间不足暂停后，清理空间再继续。 */
+    public void resumeZip(long batchId) {
+        zip.resume(batchId);
+    }
+
+    /** ZIP：用户确认跳过失败图片，仅打包成功项并重新连续编号。 */
+    public void skipFailedAndPack(long batchId) {
+        zip.skipFailedAndPack(batchId);
+    }
+
+    /** ZIP：取消导出任务并清理暂存文件与未完成的压缩包。 */
+    public void cancelZip(long batchId) {
+        zip.cancel(batchId);
+    }
+
+    /** ZIP：打包失败后重试打包。 */
+    public void retryZipPack(long batchId) {
+        zip.retryPack(batchId);
     }
 
     // ==================== 轮询与恢复 ====================
@@ -695,6 +831,8 @@ public class DownloadController {
                     }
                 }
             }
+            // ZIP 批次：恢复批次状态、名称、顺序与已完成暂存
+            zip.recover();
         } catch (Throwable ignored) {
         }
     }
@@ -801,10 +939,26 @@ public class DownloadController {
                 if (rsn == DownloadManager.ERROR_FILE_ALREADY_EXISTS) {
                     File exist = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "WebImageCatcher/" + cur.name);
                     if (exist.exists() && exist.length() > 0) {
-                        store.markSuccess(cur.id, exist.length(), exist.length());
-                    } else if (!retryScheduled.contains(cur.id)) {
-                        store.setDmId(cur.id, -1);
-                        handleFailureLocked(cur, Category.TRANSIENT, "文件重名冲突");
+                        if (exist.lastModified() + 2000 < cur.createdAt) {
+                            // 目标位置本来就存在同名文件：禁止覆盖，直接失败并提示
+                            markFailedLocked(cur, "目标位置已存在同名文件，未覆盖");
+                        } else {
+                            // 本次任务上一次失败残留的文件：删掉后按原文件名重试
+                            //noinspection ResultOfMethodCallIgnored
+                            exist.delete();
+                            if (!retryScheduled.contains(cur.id)) {
+                                store.setDmId(cur.id, -1);
+                                handleFailureLocked(cur, Category.TRANSIENT, "文件重名冲突");
+                            }
+                        }
+                    } else {
+                        // 上次失败残留的空文件：删掉后按原文件名重试
+                        if (exist.exists()) //noinspection ResultOfMethodCallIgnored
+                            exist.delete();
+                        if (!retryScheduled.contains(cur.id)) {
+                            store.setDmId(cur.id, -1);
+                            handleFailureLocked(cur, Category.TRANSIENT, "文件重名冲突");
+                        }
                     }
                 } else {
                     Category cat = classifyDmReason(rsn);
@@ -875,6 +1029,14 @@ public class DownloadController {
                 snap.pageUrl = meta.pageUrl;
                 snap.title = meta.title;
                 snap.createdAt = meta.createdAt;
+                snap.type = meta.type;
+                snap.baseName = meta.baseName;
+                snap.startNum = meta.startNum;
+                snap.destUri = meta.destUri;
+                snap.state = meta.state;
+                snap.stateMsg = meta.stateMsg;
+                snap.packed = meta.packed;
+                snap.skipped = meta.skipped;
             }
             List<DownloadStore.Task> list = store.getTasks(batchId);
             snap.tasks = list;
@@ -883,8 +1045,14 @@ public class DownloadController {
                 if (t.status == DownloadStore.ST_SUCCESS) snap.success++;
                 else if (t.status == DownloadStore.ST_FAILED) snap.failed++;
                 else if (t.status == DownloadStore.ST_RUNNING) snap.running++;
-                else snap.waiting++;
+                else if (t.status == DownloadStore.ST_SKIPPED) {
+                    // 已跳过项不计入等待/失败
+                } else snap.waiting++;
             }
+        }
+        try {
+            snap.ongoing = store.getOngoingBatches(8);
+        } catch (Throwable ignored) {
         }
         postMain(new Runnable() {
             @Override

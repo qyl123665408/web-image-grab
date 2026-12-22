@@ -28,7 +28,7 @@ public class ImageScanner {
 
     public interface Listener {
         void onScanStart();
-        void onScanResult(List<ImageItem> items);
+        void onScanResult(List<ImageItem> items, String ref, String title);
         void onScanError(String message);
     }
 
@@ -163,16 +163,19 @@ public class ImageScanner {
             }
             JSONArray arr = obj.optJSONArray("imgs");
             Map<String, ImageItem> map = new LinkedHashMap<>();
+            int orig = 0;
             if (arr != null) {
                 for (int i = 0; i < arr.length(); i++) {
                     JSONObject o = arr.optJSONObject(i);
                     if (o == null) continue;
                     String u = o.optString("u", "");
                     if (u.isEmpty() || map.containsKey(u)) continue;
-                    map.put(u, new ImageItem(u, o.optInt("w", 0), o.optInt("h", 0)));
+                    map.put(u, new ImageItem(u, o.optInt("w", 0), o.optInt("h", 0), orig++));
                 }
             }
-            if (listener != null) listener.onScanResult(new ArrayList<>(map.values()));
+            String ref = obj.optString("ref", startUrl);
+            String title = obj.optString("title", "");
+            if (listener != null) listener.onScanResult(new ArrayList<>(map.values()), ref, title);
         } catch (Exception e) {
             if (listener != null) listener.onScanError("解析图片列表失败");
         }

@@ -71,47 +71,41 @@
       });
     } catch (e) {}
 
-    // 5. blob: 图片转成 dataURL，否则外部下载器拿不到；单张超时 8 秒自动跳过，不阻塞整批
+    // 5. blob: 图片转成 dataURL，否则外部下载器拿不到；单张超时 8 秒自动跳过，不阻塞整批。
+    //    原地替换 out 数组对应位置的元素，异步完成先后不会改变网页原始顺序；
+    //    data: 图片直接留在原位，不再被挪到列表末尾。
     var tasks = [];
     for (var q = 0; q < out.length; q++) {
-      var it = out[q];
-      if (/^blob:/i.test(it.u)) tasks.push(it);
-      else if (/^data:image/i.test(it.u)) tasks.push(it);
+      if (/^blob:/i.test(out[q].u)) tasks.push({ index: q, item: out[q] });
     }
-    var results = new Array(tasks.length);
-    var pending = tasks.length;
-    if (pending === 0) {
+    if (tasks.length === 0) {
       report({ ref: location.href, title: document.title || "", imgs: out });
       return;
     }
+    var pending = tasks.length;
 
     function done() {
       pending--;
       if (pending > 0) return;
       var finalList = [];
-      // 先放普通条目，再放 blob/data 处理后的条目，保证全部都在且顺序稳定
-      var isSpecial = {};
-      for (var t = 0; t < tasks.length; t++) isSpecial[tasks[t].u] = 1;
       for (var b = 0; b < out.length; b++) {
-        if (!isSpecial[out[b].u]) finalList.push(out[b]);
-      }
-      for (var c = 0; c < tasks.length; c++) {
-        if (results[c]) finalList.push(results[c]);
+        if (out[b] && out[b].u) finalList.push(out[b]);
       }
       report({ ref: location.href, title: document.title || "", imgs: finalList });
     }
 
-    tasks.forEach(function (it, index) {
-      if (/^data:image/i.test(it.u)) {
-        results[index] = it;
-        done();
-        return;
-      }
+    tasks.forEach(function (task) {
+      var it = task.item;
       var settled = false;
-      function finish(v) {
+      function finish(dataUrl) {
         if (settled) return;
         settled = true;
-        results[index] = v;
+        if (dataUrl && dataUrl.indexOf("data:image") === 0) {
+          it.u = dataUrl;
+        } else {
+          // 读取失败或超时：移除该占位，避免把无法下载的 blob 地址留给原生层
+          out[task.index] = null;
+        }
         done();
       }
       var timer = setTimeout(function () { finish(null); }, 8000);
@@ -128,12 +122,7 @@
           })
           .then(function (d) {
             clearTimeout(timer);
-            if (d && d.indexOf("data:image") === 0) {
-              it.u = d;
-              finish(it);
-            } else {
-              finish(null);
-            }
+            finish(d);
           })
           .catch(function () { clearTimeout(timer); finish(null); });
       } catch (e) {

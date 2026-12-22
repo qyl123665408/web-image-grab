@@ -105,6 +105,10 @@ public final class ImageSaver {
             throw new IOException("无法创建保存目录，请检查存储权限");
         }
         File f = new File(dir, name);
+        if (f.exists() && f.length() > 0) {
+            // 禁止覆盖已有文件（调用方已做同名检测，这里兜底）
+            throw new IOException("目标位置已存在同名文件，未覆盖");
+        }
         boolean ok = false;
         try (OutputStream os = new FileOutputStream(f)) {
             long total = copy(in, os, totalHint, cb);

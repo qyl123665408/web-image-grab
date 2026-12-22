@@ -4,12 +4,17 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -17,11 +22,18 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.util.Base64;
 import android.util.Base64InputStream;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.Menu;
+import android.view.MenuItem;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -43,10 +55,13 @@ import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -57,30 +72,39 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 主界面：内置浏览器 + 图片选择面板 + 下载任务面板。
- * v1.2.0 起把扫描、缩略图、下载调度、任务存储、更新管理拆到独立类：
- * ImageScanner / ThumbnailLoader / DownloadController / DownloadStore / ImageSaver / UpdateManager。
+ * 主界面（v1.3.0）：内置浏览器 + 图片选择/排序面板 + 下载任务面板。
+ * 模块：ImageScanner / ThumbnailLoader / SelectionManager / FileNameGenerator /
+ * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 导出）/
+ * DownloadStore（SQLite 持久化）/ ImageSaver / UpdateManager。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
         DownloadController.Listener, UpdateManager.Listener {
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
+    private static final int REQ_ZIP = 1001;
+    private static final String SEL_PREFS = "wig_selection";
 
     private WebView webView;
     private EditText urlInput;
     private ProgressBar progressBar;
+
+    // 图片选择面板
     private LinearLayout pickerPanel;
     private GridView grid;
     private TextView countTv;
+    private TextView selectedTv;
+    private Button sortBtn;
     private Button selectAllBtn;
-    private Button downloadBtn;
-    private Button scrollBtn;
-    private Button downloadTaskBtn;
-    private Button updateBtn;
+    private Button invertBtn;
+    private Button filterBtn;
+    private Button reorderBtn;
+    private Button saveAlbumBtn;
+    private Button saveZipBtn;
 
     // 下载任务面板
     private LinearLayout dlPanel;
+    private LinearLayout dlOngoingBox;
     private TextView dlSubtitle;
     private ProgressBar dlProgressBar;
     private TextView dlCountTv;
@@ -88,6 +112,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private ListView dlList;
     private TextView dlEmptyTv;
     private Button retryFailedBtn;
+    private Button zipCancelBtn;
     private Button toggleCompletedBtn;
     private Button historyBtn;
     private TaskAdapter taskAdapter;
@@ -99,20 +124,36 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private DownloadController controller;
     private UpdateManager updateManager;
 
-    private final List<ImageItem> images = new ArrayList<>();
+    private final SelectionManager selection = new SelectionManager();
+    private List<ImageItem> viewItems = new ArrayList<>();
     private ImageAdapter adapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     private volatile String currentRef = "";
+    private String pageTitle = "";
     private String ua = "";
 
     private boolean scrolling = false;
     private int scrollTick = 0;
     private boolean updateDialogShowing = false;
 
+    // ZIP 决策弹窗去重
+    private long zipDlgBatch = -1;
+    private int zipDlgState = -1;
+    private boolean zipDlgShown = false;
+
+    // 等待系统文件选择器返回的 ZIP 导出请求
+    private List<ImageItem> pendingZipItems;
+    private String pendingZipBase;
+    private int pendingZipStart;
+    private String pendingZipRef;
+    private String pendingZipTitle;
+
     private static class Item {
         ImageView img;
         CheckBox cb;
+        TextView badge;
+        TextView dimTv;
     }
 
     private static class TaskHolder {
@@ -282,7 +323,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         });
         bottom.addView(sniffBtn, bottomLp(0));
 
-        scrollBtn = mkBottomBtn("自动滚动");
+        Button scrollBtn = mkBottomBtn("自动滚动");
         scrollBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -291,7 +332,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         });
         bottom.addView(scrollBtn, bottomLp(dp(5)));
 
-        downloadTaskBtn = mkBottomBtn("下载任务");
+        Button downloadTaskBtn = mkBottomBtn("下载任务");
         downloadTaskBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -300,7 +341,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         });
         bottom.addView(downloadTaskBtn, bottomLp(dp(5)));
 
-        updateBtn = mkBottomBtn("检查更新");
+        Button updateBtn = mkBottomBtn("检查更新");
         updateBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -312,6 +353,11 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         root.addView(bottom, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         setContentView(root);
+
+        // 底部按钮需要被回调更新文字，查找引用改为保存字段
+        this.scrollBtn = scrollBtn;
+        this.downloadTaskBtn = downloadTaskBtn;
+        this.updateBtn = updateBtn;
 
         // ---------- 模块初始化 ----------
         thumbs = new ThumbnailLoader(this);
@@ -346,6 +392,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }, 1800);
     }
 
+    private Button scrollBtn;
+    private Button downloadTaskBtn;
+    private Button updateBtn;
+
     // ==================== 界面搭建 ====================
 
     private void buildPickerPanel(FrameLayout container) {
@@ -355,17 +405,51 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         pickerPanel.setVisibility(View.GONE);
         pickerPanel.setClickable(true);
 
+        // 第 1 行：共 N 张 / 已选择 M 张 / 关闭
         LinearLayout header = new LinearLayout(this);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(Color.parseColor("#1C1C1E"));
-        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+        header.setPadding(dp(12), dp(8), dp(8), dp(4));
 
         countTv = new TextView(this);
         countTv.setTextColor(Color.WHITE);
         countTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         countTv.setText("共 0 张");
         header.addView(countTv, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        selectedTv = new TextView(this);
+        selectedTv.setTextColor(0xFF64D2FF);
+        selectedTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        selectedTv.setText("已选择 0 张");
+        LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(WRAP, WRAP);
+        stLp.rightMargin = dp(8);
+        header.addView(selectedTv, stLp);
+
+        Button closeBtn = mkBtn("关闭");
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                pickerPanel.setVisibility(View.GONE);
+            }
+        });
+        addHeaderBtn(header, closeBtn);
+
+        // 第 2 行：[网页顺序▼] [全选] [反选] [筛选▼]
+        LinearLayout tools = new LinearLayout(this);
+        tools.setOrientation(LinearLayout.HORIZONTAL);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        tools.setPadding(dp(8), dp(4), dp(8), dp(8));
+
+        sortBtn = mkBtn("网页顺序 ▼");
+        sortBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showSortMenu();
+            }
+        });
+        addToolBtn(tools, sortBtn, 0);
 
         selectAllBtn = mkBtn("全选");
         selectAllBtn.setOnClickListener(new View.OnClickListener() {
@@ -374,24 +458,29 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 toggleSelectAll();
             }
         });
-        downloadBtn = mkBtn("下载 (0)");
-        downloadBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                downloadSelected();
-            }
-        });
-        Button closeBtn = mkBtn("关闭");
-        closeBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                pickerPanel.setVisibility(View.GONE);
-            }
-        });
-        addHeaderBtn(header, selectAllBtn);
-        addHeaderBtn(header, downloadBtn);
-        addHeaderBtn(header, closeBtn);
+        addToolBtn(tools, selectAllBtn, dp(4));
 
+        invertBtn = mkBtn("反选");
+        invertBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selection.invert();
+                afterSelectionChanged();
+                toast("已反选，当前已选 " + selection.selectedCount() + " 张");
+            }
+        });
+        addToolBtn(tools, invertBtn, dp(4));
+
+        filterBtn = mkBtn("筛选 ▼");
+        filterBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showFilterMenu();
+            }
+        });
+        addToolBtn(tools, filterBtn, 0);
+
+        // 图片网格：3 列
         grid = new GridView(this);
         grid.setNumColumns(3);
         grid.setHorizontalSpacing(dp(4));
@@ -406,16 +495,17 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
-                ImageItem im = images.get(position);
-                im.selected = !im.selected;
-                // 仅更新当前格子与计数，不刷新整个网格
-                Object tag = view.getTag();
-                if (tag instanceof Item) {
-                    Item holder = (Item) tag;
-                    holder.cb.setChecked(im.selected);
-                    holder.img.setAlpha(im.selected ? 1f : 0.55f);
+                if (position < 0 || position >= viewItems.size()) return;
+                ImageItem im = viewItems.get(position);
+                selection.toggle(im);
+                saveSelectionState();
+                if (selection.isShowSelectedOnly()) {
+                    refreshView();
+                } else {
+                    // 仅更新可见格子的勾选状态、透明度和实时编号，不重建整个网格
+                    refreshVisibleItems();
+                    updateHeader();
                 }
-                updateHeader();
             }
         });
         grid.setOnScrollListener(new AbsListView.OnScrollListener() {
@@ -431,8 +521,43 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             }
         });
 
+        // 底部操作：已选排序 / 保存到相册 / 导出 ZIP
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        footer.setPadding(dp(6), dp(8), dp(6), dp(8));
+
+        reorderBtn = mkFooterBtn("已选排序");
+        reorderBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openReorderDialog();
+            }
+        });
+        footer.addView(reorderBtn, bottomLp(dp(4)));
+
+        saveAlbumBtn = mkFooterBtn("保存到相册");
+        saveAlbumBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showNamingDialog(false, null, 1);
+            }
+        });
+        footer.addView(saveAlbumBtn, bottomLp(dp(4)));
+
+        saveZipBtn = mkFooterBtn("导出 ZIP");
+        saveZipBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showNamingDialog(true, null, 1);
+            }
+        });
+        footer.addView(saveZipBtn, bottomLp(0));
+
         pickerPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pickerPanel.addView(tools, new LinearLayout.LayoutParams(MATCH, WRAP));
         pickerPanel.addView(grid, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        pickerPanel.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
         container.addView(pickerPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
@@ -465,6 +590,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         });
         addHeaderBtn(header, collapseBtn);
         dlPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        // 其他进行中 / 待处理任务汇总（[相册]/[ZIP] 标识）
+        dlOngoingBox = new LinearLayout(this);
+        dlOngoingBox.setOrientation(LinearLayout.VERTICAL);
+        dlOngoingBox.setBackgroundColor(0xFF18181A);
+        dlOngoingBox.setPadding(dp(10), dp(6), dp(10), dp(6));
+        dlOngoingBox.setVisibility(View.GONE);
+        dlPanel.addView(dlOngoingBox, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -519,7 +652,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         dlEmptyTv.setTextColor(0xFF8E8E93);
         dlEmptyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         dlEmptyTv.setGravity(Gravity.CENTER);
-        dlEmptyTv.setText("还没有下载任务，抓取图片后勾选下载即可");
+        dlEmptyTv.setText("还没有下载任务，抓取图片后勾选保存即可");
         listWrap.addView(dlEmptyTv, new FrameLayout.LayoutParams(MATCH, MATCH));
         dlList.setEmptyView(dlEmptyTv);
 
@@ -535,10 +668,33 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             @Override
             public void onClick(View v) {
                 long id = controller.getDisplayBatchId();
-                if (id >= 0) controller.retryFailed(id);
+                if (id < 0) return;
+                DownloadController.BatchSnapshot snap = lastSnapshot;
+                if (snap != null && snap.batchId == id && snap.type == DownloadStore.TYPE_ZIP) {
+                    if (snap.state == DownloadStore.ZS_PAUSED_STORAGE) {
+                        controller.resumeZip(id);
+                    } else if (snap.state == DownloadStore.ZS_PACK_FAILED) {
+                        controller.retryZipPack(id);
+                    } else {
+                        controller.retryFailed(id);
+                    }
+                } else {
+                    controller.retryFailed(id);
+                }
             }
         });
         footer.addView(retryFailedBtn, bottomLp(dp(4)));
+
+        zipCancelBtn = mkFooterBtn("取消任务");
+        zipCancelBtn.setVisibility(View.GONE);
+        zipCancelBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                long id = controller.getDisplayBatchId();
+                if (id >= 0) confirmCancelZip(id);
+            }
+        });
+        footer.addView(zipCancelBtn, bottomLp(dp(4)));
 
         toggleCompletedBtn = mkFooterBtn("查看已完成");
         toggleCompletedBtn.setOnClickListener(new View.OnClickListener() {
@@ -562,6 +718,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
         dlPanel.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
         container.addView(dlPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
+
+    private void addToolBtn(LinearLayout row, Button b, int rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        lp.rightMargin = rightMargin;
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setPadding(dp(4), dp(4), dp(4), dp(4));
+        row.addView(b, lp);
     }
 
     private LinearLayout.LayoutParams bottomLp(int rightMargin) {
@@ -661,18 +825,25 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     @Override
-    public void onScanResult(List<ImageItem> items) {
-        images.clear();
-        if (items != null) images.addAll(items);
-        if (images.isEmpty()) {
+    public void onScanResult(List<ImageItem> items, String ref, String title) {
+        if (ref != null && !ref.isEmpty()) currentRef = ref;
+        String t = title;
+        if (t == null || t.trim().isEmpty()) {
+            String wt = webView.getTitle();
+            t = wt == null ? "" : wt;
+        }
+        pageTitle = t;
+        String saved = loadSelectionState(ref != null && !ref.isEmpty() ? ref : currentRef);
+        int restored = selection.load(items, saved);
+        if (selection.size() == 0) {
             toast("没有发现可下载的图片，试试先点“自动滚动”加载图片");
             return;
         }
         dlPanel.setVisibility(View.GONE);
-        adapter.notifyDataSetChanged();
-        updateHeader();
+        refreshView();
         pickerPanel.setVisibility(View.VISIBLE);
         grid.setSelection(0);
+        if (restored > 0) toast("已恢复上次的选择（" + restored + " 张）并保留自定义顺序");
     }
 
     @Override
@@ -681,20 +852,58 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     private void updateHeader() {
-        int sel = 0;
-        for (ImageItem im : images) if (im.selected) sel++;
-        countTv.setText("共 " + images.size() + " 张 · 已选 " + sel);
-        downloadBtn.setText("下载 (" + sel + ")");
-        selectAllBtn.setText(sel == images.size() ? "取消全选" : "全选");
+        int sel = selection.selectedCount();
+        int total = selection.size();
+        countTv.setText("共 " + total + " 张");
+        selectedTv.setText("已选择 " + sel + " 张");
+        sortBtn.setText(selection.modeLabel() + " ▼");
+        selectAllBtn.setText(sel == total && total > 0 ? "取消全选" : "全选");
+        filterBtn.setText(selection.isShowSelectedOnly() ? "仅看已选 ▼" : "筛选 ▼");
+        boolean has = sel > 0;
+        setEnabledAlpha(reorderBtn, has);
+        setEnabledAlpha(saveAlbumBtn, has);
+        setEnabledAlpha(saveZipBtn, has);
+    }
+
+    private void setEnabledAlpha(Button b, boolean enabled) {
+        if (b == null) return;
+        b.setEnabled(enabled);
+        b.setAlpha(enabled ? 1f : 0.4f);
     }
 
     private void toggleSelectAll() {
-        int sel = 0;
-        for (ImageItem im : images) if (im.selected) sel++;
-        boolean selectAll = sel < images.size();
-        for (ImageItem im : images) im.selected = selectAll;
+        int sel = selection.selectedCount();
+        if (sel == selection.size() && selection.size() > 0) {
+            selection.selectNone();
+        } else {
+            selection.selectAll();
+        }
+        afterSelectionChanged();
+    }
+
+    private void afterSelectionChanged() {
+        refreshView();
+        saveSelectionState();
+    }
+
+    private void refreshView() {
+        viewItems = selection.viewList();
         adapter.notifyDataSetChanged();
         updateHeader();
+    }
+
+    private void refreshVisibleItems() {
+        int first = grid.getFirstVisiblePosition();
+        int childCount = grid.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            View child = grid.getChildAt(i);
+            int pos = first + i;
+            if (pos < 0 || pos >= viewItems.size()) continue;
+            Object tag = child.getTag();
+            if (tag instanceof Item) {
+                bindBasic((Item) tag, viewItems.get(pos));
+            }
+        }
     }
 
     private void cancelInvisibleThumbs() {
@@ -702,10 +911,603 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         int first = grid.getFirstVisiblePosition();
         int last = grid.getLastVisiblePosition();
         Set<String> visible = new HashSet<>();
-        for (int i = Math.max(0, first); i <= Math.min(images.size() - 1, last); i++) {
-            visible.add(images.get(i).url);
+        for (int i = Math.max(0, first); i <= Math.min(viewItems.size() - 1, last); i++) {
+            visible.add(viewItems.get(i).url);
         }
         thumbs.cancelExcept(visible);
+    }
+
+    // ==================== 选择状态持久化（同一页面再次抓取恢复） ====================
+
+    private String selKey(String ref) {
+        if (ref == null) return null;
+        try {
+            return "p_" + Util.sha256Hex(ref.getBytes("UTF-8")).substring(0, 24);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private String loadSelectionState(String ref) {
+        String key = selKey(ref);
+        if (key == null) return "";
+        try {
+            SharedPreferences sp = getSharedPreferences(SEL_PREFS, MODE_PRIVATE);
+            return sp.getString(key, "");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void saveSelectionState() {
+        String key = selKey(currentRef);
+        if (key == null) return;
+        try {
+            SharedPreferences sp = getSharedPreferences(SEL_PREFS, MODE_PRIVATE);
+            String data = selection.serialize();
+            if (data.isEmpty()) sp.edit().remove(key).apply();
+            else sp.edit().putString(key, data).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ==================== 排序与筛选菜单 ====================
+
+    private void showSortMenu() {
+        PopupMenu pm = new PopupMenu(this, sortBtn);
+        Menu m = pm.getMenu();
+        int mode = selection.getMode();
+        m.add(0, 1, 0, (mode == SelectionManager.MODE_WEB ? "● " : "") + "网页顺序");
+        m.add(0, 2, 1, (mode == SelectionManager.MODE_CLICK ? "● " : "") + "点选顺序（按点击先后编号）");
+        m.add(0, 3, 2, (mode == SelectionManager.MODE_CUSTOM ? "● " : "") + "自定义顺序");
+        m.add(0, 4, 3, "整体倒序");
+        m.add(0, 5, 4, "已选置顶");
+        m.add(0, 6, 5, "已选置底");
+        m.add(0, 7, 6, "已选移动到指定位置…");
+        m.add(0, 8, 7, (selection.canUndo() ? "" : "") + "撤销上一步");
+        m.add(0, 9, 8, "恢复原始顺序");
+        pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                int id = item.getItemId();
+                if (id >= 1 && id <= 3) {
+                    selection.setMode(id - 1);
+                    refreshView();
+                    saveSelectionState();
+                    toast("排序方式：" + selection.modeLabel());
+                    return true;
+                }
+                if (id == 4) {
+                    selection.reverseAll();
+                    refreshView();
+                    saveSelectionState();
+                    toast("已整体倒序");
+                    return true;
+                }
+                if (id == 5 || id == 6) {
+                    if (selection.selectedCount() == 0) {
+                        toast("请先勾选图片");
+                        return true;
+                    }
+                    if (id == 5) selection.moveSelectedTop();
+                    else selection.moveSelectedBottom();
+                    refreshView();
+                    saveSelectionState();
+                    toast(id == 5 ? "已选图片已置顶（保持组内顺序）" : "已选图片已置底（保持组内顺序）");
+                    return true;
+                }
+                if (id == 7) {
+                    showMoveSelectedDialog();
+                    return true;
+                }
+                if (id == 8) {
+                    if (selection.undo()) {
+                        refreshView();
+                        saveSelectionState();
+                        toast("已撤销");
+                    } else {
+                        toast("没有可撤销的操作");
+                    }
+                    return true;
+                }
+                if (id == 9) {
+                    selection.resetOriginal();
+                    refreshView();
+                    saveSelectionState();
+                    toast("已恢复网页原始顺序");
+                    return true;
+                }
+                return false;
+            }
+        });
+        pm.show();
+    }
+
+    private void showMoveSelectedDialog() {
+        if (selection.selectedCount() == 0) {
+            toast("请先勾选图片");
+            return;
+        }
+        final EditText et = new EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        et.setHint("目标位置（1–" + selection.size() + "）");
+        et.setSingleLine(true);
+        int pad = dp(16);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(pad, dp(8), pad, 0);
+        wrap.addView(et, new FrameLayout.LayoutParams(MATCH, WRAP));
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("移动已选图片到指定位置")
+                .setMessage("已选图片作为一个整体移动，组内相对顺序不变。")
+                .setView(wrap)
+                .setPositiveButton("移动", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface dialog) {
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int pos = parseIntSafe(et.getText().toString(), -1);
+                        if (pos < 1 || pos > selection.size()) {
+                            toast("请输入 1–" + selection.size() + " 的位置");
+                            return;
+                        }
+                        selection.moveSelectedTo(pos);
+                        dlg.dismiss();
+                        refreshView();
+                        saveSelectionState();
+                        toast("已移动到第 " + pos + " 位");
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    private void showFilterMenu() {
+        PopupMenu pm = new PopupMenu(this, filterBtn);
+        Menu m = pm.getMenu();
+        m.add(0, 1, 0, selection.isShowSelectedOnly() ? "显示全部图片" : "仅显示已选图片");
+        m.add(0, 2, 1, "区间选择（如第 10～50 张）…");
+        m.add(0, 3, 2, "按序号选择（如 1-10,15,20-35）…");
+        m.add(0, 4, 3, "清空选择");
+        pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
+            @Override
+            public boolean onMenuItemClick(MenuItem item) {
+                switch (item.getItemId()) {
+                    case 1:
+                        if (!selection.isShowSelectedOnly() && selection.selectedCount() == 0) {
+                            toast("还没有勾选图片");
+                            return true;
+                        }
+                        selection.setShowSelectedOnly(!selection.isShowSelectedOnly());
+                        refreshView();
+                        toast(selection.isShowSelectedOnly() ? "仅显示已选图片" : "显示全部图片");
+                        return true;
+                    case 2:
+                        showRangeSelectDialog();
+                        return true;
+                    case 3:
+                        showExprSelectDialog();
+                        return true;
+                    case 4:
+                        if (selection.selectedCount() == 0) {
+                            toast("当前没有已选图片");
+                            return true;
+                        }
+                        selection.selectNone();
+                        afterSelectionChanged();
+                        toast("已清空选择");
+                        return true;
+                }
+                return false;
+            }
+        });
+        pm.show();
+    }
+
+    private void showRangeSelectDialog() {
+        int n = selection.size();
+        if (n == 0) return;
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(16);
+        box.setPadding(pad, dp(8), pad, 0);
+        final EditText fromEt = new EditText(this);
+        fromEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        fromEt.setHint("起始序号（1–" + n + "）");
+        fromEt.setSingleLine(true);
+        final EditText toEt = new EditText(this);
+        toEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        toEt.setHint("结束序号（1–" + n + "）");
+        toEt.setSingleLine(true);
+        box.addView(fromEt, new LinearLayout.LayoutParams(MATCH, WRAP));
+        box.addView(toEt, new LinearLayout.LayoutParams(MATCH, WRAP));
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("区间选择（按当前列表序号，含首尾）")
+                .setView(box)
+                .setPositiveButton("选择", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface dialog) {
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        int a = parseIntSafe(fromEt.getText().toString(), -1);
+                        int b = parseIntSafe(toEt.getText().toString(), -1);
+                        if (a < 1 || b < 1 || a > selection.size() || b > selection.size()) {
+                            toast("请输入 1–" + selection.size() + " 之间的序号");
+                            return;
+                        }
+                        int added = selection.selectRange(a, b);
+                        if (added < 0) {
+                            toast("序号超出范围（共 " + selection.size() + " 张）");
+                            return;
+                        }
+                        dlg.dismiss();
+                        afterSelectionChanged();
+                        toast("已选中第 " + Math.min(a, b) + "～" + Math.max(a, b) + " 张，新增 " + added + " 张");
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    private void showExprSelectDialog() {
+        final int n = selection.size();
+        if (n == 0) return;
+        final EditText et = new EditText(this);
+        et.setHint("例如：1-10,15,20-35");
+        et.setSingleLine(true);
+        int pad = dp(16);
+        FrameLayout wrap = new FrameLayout(this);
+        wrap.setPadding(pad, dp(8), pad, 0);
+        wrap.addView(et, new FrameLayout.LayoutParams(MATCH, WRAP));
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("按序号选择（共 " + n + " 张）")
+                .setMessage("支持区间和单个序号，用逗号或空格分隔，例如 1-10,15,20-35。")
+                .setView(wrap)
+                .setPositiveButton("选择", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface dialog) {
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        try {
+                            int added = selection.selectByExpression(et.getText().toString());
+                            dlg.dismiss();
+                            afterSelectionChanged();
+                            toast("已按序号选择，新增 " + added + " 张，当前已选 " + selection.selectedCount() + " 张");
+                        } catch (IllegalArgumentException e) {
+                            toast(e.getMessage());
+                        }
+                    }
+                });
+            }
+        });
+        dlg.show();
+    }
+
+    // ==================== 已选排序（拖动 / 置顶 / 置底 / 倒序 / 撤销） ====================
+
+    private static class SelHolder {
+        TextView num;
+        ImageView img;
+        TextView name;
+        TextView dim;
+    }
+
+    private class SelectedAdapter extends BaseAdapter {
+        List<ImageItem> items = new ArrayList<>();
+        int dragPos = -1;
+        int focusPos = -1;
+
+        void setItems(List<ImageItem> list) {
+            items = list == null ? new ArrayList<ImageItem>() : list;
+        }
+
+        @Override
+        public int getCount() {
+            return items.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return items.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            SelHolder h;
+            if (convertView == null) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setLayoutParams(new AbsListView.LayoutParams(MATCH, dp(58)));
+                row.setPadding(dp(8), dp(4), dp(4), dp(4));
+
+                TextView num = new TextView(MainActivity.this);
+                num.setTextColor(0xFF64D2FF);
+                num.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                num.getPaint().setFakeBoldText(true);
+                num.setGravity(Gravity.CENTER);
+                row.addView(num, new LinearLayout.LayoutParams(dp(42), MATCH));
+
+                ImageView iv = new ImageView(MainActivity.this);
+                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                iv.setBackgroundColor(0xFF26262A);
+                row.addView(iv, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+                TextView name = new TextView(MainActivity.this);
+                name.setTextColor(Color.WHITE);
+                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                name.setSingleLine(true);
+                name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+                nlp.leftMargin = dp(8);
+                row.addView(name, nlp);
+
+                TextView dim = new TextView(MainActivity.this);
+                dim.setTextColor(0xFF9A9AA0);
+                dim.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                dim.setSingleLine(true);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                dlp.leftMargin = dp(6);
+                row.addView(dim, dlp);
+
+                TextView handle = new TextView(MainActivity.this);
+                handle.setText("≡");
+                handle.setTextColor(0xFFB0B0B5);
+                handle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+                handle.setGravity(Gravity.CENTER);
+                row.addView(handle, new LinearLayout.LayoutParams(dp(52), MATCH));
+
+                h = new SelHolder();
+                h.num = num;
+                h.img = iv;
+                h.name = name;
+                h.dim = dim;
+                row.setTag(h);
+                convertView = row;
+            } else {
+                h = (SelHolder) convertView.getTag();
+            }
+            ImageItem it = items.get(position);
+            h.num.setText(String.format(Locale.US, "%03d", position + 1));
+            if (position == dragPos) {
+                convertView.setBackgroundColor(0xFF3A3A40);
+            } else if (position == focusPos) {
+                convertView.setBackgroundColor(0xFF2A2A2D);
+            } else {
+                convertView.setBackgroundColor(Color.TRANSPARENT);
+            }
+            if (it.w > 0 && it.h > 0) h.dim.setText(it.w + "×" + it.h);
+            else h.dim.setText("");
+            h.name.setText(displayNameOf(it));
+            h.img.setTag(it.url);
+            Bitmap cached = thumbs.peek(it.url);
+            if (cached != null && !cached.isRecycled()) {
+                h.img.setImageBitmap(cached);
+            } else {
+                h.img.setImageDrawable(null);
+                final ImageView iv = h.img;
+                final SelHolder fh = h;
+                final ImageItem fi = it;
+                thumbs.load(it.url, new ThumbnailLoader.Callback() {
+                    @Override
+                    public void onLoaded(String url, Bitmap bitmap, int width, int height) {
+                        if (fi.w == 0 && width > 0 && height > 0) {
+                            fi.w = width;
+                            fi.h = height;
+                        }
+                        if (!url.equals(iv.getTag())) return;
+                        if (bitmap != null && !bitmap.isRecycled()) iv.setImageBitmap(bitmap);
+                        if (width > 0 && height > 0) fh.dim.setText(width + "×" + height);
+                    }
+                });
+            }
+            return convertView;
+        }
+    }
+
+    private static String displayNameOf(ImageItem it) {
+        if (it == null || it.url == null) return "图片";
+        String u = it.url;
+        if (u.startsWith("data:")) return "内嵌图片（" + FileNameGenerator.extFor(it).replace(".", "").toUpperCase(Locale.ROOT) + "）";
+        String path = u;
+        int q = path.indexOf('?');
+        if (q >= 0) path = path.substring(0, q);
+        int slash = path.lastIndexOf('/');
+        String last = slash >= 0 ? path.substring(slash + 1) : path;
+        if (last.isEmpty()) last = u;
+        return last.length() > 32 ? last.substring(0, 30) + "…" : last;
+    }
+
+    private void openReorderDialog() {
+        if (selection.selectedCount() == 0) {
+            toast("请先勾选要排序的图片");
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(10), dp(6), dp(10), 0);
+
+        LinearLayout quick = new LinearLayout(this);
+        quick.setOrientation(LinearLayout.HORIZONTAL);
+        final Button revBtn = mkBtn("倒序");
+        final Button topBtn = mkBtn("置顶");
+        final Button bottomBtn = mkBtn("置底");
+        final Button undoBtn = mkBtn("撤销");
+        final Button resetBtn = mkBtn("恢复原始");
+        addToolBtn(quick, revBtn, dp(4));
+        addToolBtn(quick, topBtn, dp(4));
+        addToolBtn(quick, bottomBtn, dp(4));
+        addToolBtn(quick, undoBtn, dp(4));
+        addToolBtn(quick, resetBtn, 0);
+        box.addView(quick, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView hint = new TextView(this);
+        hint.setText("按住右侧 ≡ 上下拖动；点击一行后再用“置顶 / 置底”。编号即最终保存顺序。");
+        hint.setTextColor(0xFF8E8E93);
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        hint.setPadding(dp(2), dp(6), dp(2), dp(6));
+        box.addView(hint, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        final ListView list = new ListView(this);
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setBackgroundColor(0xFF151517);
+        list.setVerticalScrollBarEnabled(false);
+        list.setPadding(0, 0, 0, 0);
+        list.setClipToPadding(false);
+        final SelectedAdapter sa = new SelectedAdapter();
+        sa.setItems(selection.selectedInSaveOrder());
+        sa.focusPos = sa.getCount() > 0 ? 0 : -1;
+        list.setAdapter(sa);
+        box.addView(list, new LinearLayout.LayoutParams(MATCH, dp(340)));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("已选排序（共 " + selection.selectedCount() + " 张）")
+                .setView(box)
+                .setNegativeButton("完成", null)
+                .create();
+
+        list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            @Override
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                sa.focusPos = position;
+                sa.notifyDataSetChanged();
+            }
+        });
+        list.setOnTouchListener(new View.OnTouchListener() {
+            int dragPos = -1;
+            boolean dragging = false;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent ev) {
+                ListView lv = (ListView) v;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        int pos = lv.pointToPosition((int) ev.getX(), (int) ev.getY());
+                        float handleStart = lv.getWidth() - dp(64);
+                        if (pos != AdapterView.INVALID_POSITION && pos < sa.getCount() && ev.getX() >= handleStart) {
+                            dragPos = pos;
+                            dragging = true;
+                            sa.dragPos = pos;
+                            sa.focusPos = pos;
+                            sa.notifyDataSetChanged();
+                            lv.requestDisallowInterceptTouchEvent(true);
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        if (!dragging) return false;
+                        int p = lv.pointToPosition((int) ev.getX(), (int) ev.getY());
+                        if (p != AdapterView.INVALID_POSITION && p != dragPos && p < sa.getCount()) {
+                            if (selection.moveSelected(dragPos, p)) {
+                                dragPos = p;
+                                sa.dragPos = p;
+                                sa.focusPos = p;
+                                sa.setItems(selection.selectedInSaveOrder());
+                                sa.notifyDataSetChanged();
+                                refreshView();
+                                saveSelectionState();
+                            }
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL: {
+                        if (dragging) {
+                            dragging = false;
+                            dragPos = -1;
+                            sa.dragPos = -1;
+                            sa.notifyDataSetChanged();
+                        }
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+
+        final Runnable reload = new Runnable() {
+            @Override
+            public void run() {
+                List<ImageItem> now = selection.selectedInSaveOrder();
+                if (now.isEmpty()) {
+                    dlg.dismiss();
+                    toast("当前没有已选图片");
+                    return;
+                }
+                sa.setItems(now);
+                if (sa.focusPos >= now.size()) sa.focusPos = now.size() - 1;
+                if (sa.focusPos < 0) sa.focusPos = 0;
+                sa.dragPos = -1;
+                sa.notifyDataSetChanged();
+                refreshView();
+                saveSelectionState();
+            }
+        };
+
+        revBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selection.reverseSelected()) reload.run();
+                else toast("已选不足 2 张，无法倒序");
+            }
+        });
+        topBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selection.moveSelectedItemToEdge(sa.focusPos, true)) reload.run();
+                else toast("当前图片已在最前");
+            }
+        });
+        bottomBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selection.moveSelectedItemToEdge(sa.focusPos, false)) reload.run();
+                else toast("当前图片已在最后");
+            }
+        });
+        undoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selection.undo()) reload.run();
+                else toast("没有可撤销的操作");
+            }
+        });
+        resetBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                selection.resetOriginal();
+                reload.run();
+                toast("已恢复网页原始顺序");
+            }
+        });
+        dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                refreshView();
+                saveSelectionState();
+            }
+        });
+        dlg.show();
     }
 
     // ==================== 图片选择网格 ====================
@@ -713,12 +1515,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private class ImageAdapter extends BaseAdapter {
         @Override
         public int getCount() {
-            return images.size();
+            return viewItems.size();
         }
 
         @Override
         public Object getItem(int position) {
-            return images.get(position);
+            return viewItems.get(position);
         }
 
         @Override
@@ -738,6 +1540,22 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 iv.setBackgroundColor(0xFF26262A);
                 fl.addView(iv, new FrameLayout.LayoutParams(MATCH, MATCH));
 
+                TextView badge = new TextView(MainActivity.this);
+                badge.setTextColor(Color.WHITE);
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                badge.getPaint().setFakeBoldText(true);
+                badge.setGravity(Gravity.CENTER);
+                badge.setPadding(dp(5), dp(1), dp(5), dp(1));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(0xB3000000);
+                bg.setCornerRadius(dp(4));
+                badge.setBackground(bg);
+                FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(WRAP, WRAP);
+                blp.gravity = Gravity.TOP | Gravity.START;
+                blp.leftMargin = dp(4);
+                blp.topMargin = dp(4);
+                fl.addView(badge, blp);
+
                 CheckBox cb = new CheckBox(MainActivity.this);
                 cb.setClickable(false);
                 cb.setFocusable(false);
@@ -747,18 +1565,33 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 clp.topMargin = dp(4);
                 fl.addView(cb, clp);
 
+                TextView dim = new TextView(MainActivity.this);
+                dim.setTextColor(Color.WHITE);
+                dim.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10);
+                dim.setPadding(dp(4), dp(1), dp(4), dp(1));
+                GradientDrawable dbg = new GradientDrawable();
+                dbg.setColor(0xB3000000);
+                dbg.setCornerRadius(dp(3));
+                dim.setBackground(dbg);
+                FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(WRAP, WRAP);
+                dlp.gravity = Gravity.BOTTOM | Gravity.START;
+                dlp.leftMargin = dp(4);
+                dlp.bottomMargin = dp(4);
+                fl.addView(dim, dlp);
+
                 holder = new Item();
                 holder.img = iv;
                 holder.cb = cb;
+                holder.badge = badge;
+                holder.dimTv = dim;
                 fl.setTag(holder);
                 convertView = fl;
             } else {
                 holder = (Item) convertView.getTag();
             }
 
-            final ImageItem item = images.get(position);
-            holder.cb.setChecked(item.selected);
-            holder.img.setAlpha(item.selected ? 1f : 0.55f);
+            final ImageItem item = viewItems.get(position);
+            bindBasic(holder, item);
             holder.img.setTag(item.url);
             Bitmap cached = thumbs.peek(item.url);
             if (cached != null && !cached.isRecycled()) {
@@ -766,11 +1599,20 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             } else {
                 holder.img.setImageDrawable(null);
                 final ImageView iv = holder.img;
+                final Item fh = holder;
+                final ImageItem fi = item;
                 thumbs.load(item.url, new ThumbnailLoader.Callback() {
                     @Override
-                    public void onLoaded(String url, Bitmap bitmap) {
-                        if (bitmap != null && !bitmap.isRecycled() && url.equals(iv.getTag())) {
-                            iv.setImageBitmap(bitmap);
+                    public void onLoaded(String url, Bitmap bitmap, int width, int height) {
+                        if (fi.w == 0 && width > 0 && height > 0) {
+                            fi.w = width;
+                            fi.h = height;
+                        }
+                        if (!url.equals(iv.getTag())) return;
+                        if (bitmap != null && !bitmap.isRecycled()) iv.setImageBitmap(bitmap);
+                        if (width > 0 && height > 0) {
+                            fh.dimTv.setVisibility(View.VISIBLE);
+                            fh.dimTv.setText(width + "×" + height);
                         }
                     }
                 });
@@ -779,45 +1621,398 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
     }
 
-    // ==================== 提交下载 ====================
+    private void bindBasic(Item holder, ImageItem item) {
+        holder.cb.setChecked(item.selected);
+        holder.img.setAlpha(item.selected ? 1f : 0.55f);
+        int num = selection.numberOf(item);
+        if (num > 0) {
+            holder.badge.setVisibility(View.VISIBLE);
+            holder.badge.setText(String.format(Locale.US, "%03d", num));
+        } else {
+            holder.badge.setVisibility(View.INVISIBLE);
+        }
+        if (item.w > 0 && item.h > 0) {
+            holder.dimTv.setVisibility(View.VISIBLE);
+            holder.dimTv.setText(item.w + "×" + item.h);
+        } else {
+            holder.dimTv.setVisibility(View.GONE);
+        }
+    }
 
-    private void downloadSelected() {
-        List<ImageItem> sel = new ArrayList<>();
-        for (ImageItem im : images) if (im.selected) sel.add(im);
-        if (sel.isEmpty()) {
-            toast("请先勾选要下载的图片");
+    // ==================== 命名弹窗与保存 ====================
+
+    private static int parseIntSafe(String s, int def) {
+        try {
+            return Integer.parseInt(s.trim());
+        } catch (Throwable t) {
+            return def;
+        }
+    }
+
+    private TextView mkLabel(String text, int color, float sp) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(color);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, sp);
+        return tv;
+    }
+
+    /**
+     * 两种保存方式共用的命名窗口。
+     * @param zip true=导出 ZIP；false=批量保存到相册
+     */
+    private void showNamingDialog(final boolean zip, final String presetBase, final int presetStart) {
+        final List<ImageItem> ordered = selection.selectedInSaveOrder();
+        if (ordered.isEmpty()) {
+            toast("请先勾选要保存的图片");
             return;
         }
         if (controller.isSubmitting()) {
-            toast("正在创建下载任务，请稍候…");
+            toast("正在创建任务，请稍候…");
             return;
         }
-        String ref = webView.getUrl();
-        String title = webView.getTitle();
-        // 立即显示下载任务面板（实际建任务、提交下载都在后台线程执行）
-        showDownloadPanel();
-        controller.submitBatch(sel, ref, title);
-        toast("已加入下载队列，共 " + sel.size() + " 张");
+        final List<ImageItem> itemsCopy = new ArrayList<>(ordered);
+        String defBase = presetBase;
+        if (defBase == null || defBase.trim().isEmpty()) {
+            defBase = FileNameGenerator.sanitizeBase(pageTitle);
+            if (defBase.isEmpty()) defBase = "图片";
+        }
+        int defStart = presetStart > 0 ? presetStart : 1;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(18);
+        box.setPadding(pad, dp(10), pad, dp(4));
+
+        box.addView(mkLabel(zip ? "压缩包名称" : "自定义名称", 0xFF8E8E93, 12), new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        final EditText nameEt = new EditText(this);
+        nameEt.setText(defBase);
+        nameEt.setSelection(nameEt.getText().length());
+        nameEt.setSingleLine(true);
+        nameEt.setTextColor(Color.WHITE);
+        nameEt.setHintTextColor(0xFF8E8E93);
+        nameEt.setHint("支持中文、英文、数字和空格");
+        nameEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        box.addView(nameEt, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView info = mkLabel("图片数量    " + itemsCopy.size() + " 张\n"
+                + "图片顺序    " + selection.modeLabel() + "\n"
+                + "图片质量    原图（不缩放、不重新编码）", 0xFFB0B0B5, 13);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        ilp.topMargin = dp(8);
+        box.addView(info, ilp);
+
+        LinearLayout startRow = new LinearLayout(this);
+        startRow.setOrientation(LinearLayout.HORIZONTAL);
+        startRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams srLp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        srLp.topMargin = dp(6);
+        TextView startLabel = mkLabel("起始编号", 0xFFB0B0B5, 13);
+        startRow.addView(startLabel, new LinearLayout.LayoutParams(dp(76), WRAP));
+        final EditText startEt = new EditText(this);
+        startEt.setText(String.valueOf(defStart));
+        startEt.setSelection(startEt.getText().length());
+        startEt.setSingleLine(true);
+        startEt.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        startEt.setTextColor(Color.WHITE);
+        startEt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        startRow.addView(startEt, new LinearLayout.LayoutParams(dp(84), WRAP));
+        TextView startHint = mkLabel("默认 001，超过 999 自动增加位数", 0xFF8E8E93, 11);
+        LinearLayout.LayoutParams shLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        shLp.leftMargin = dp(8);
+        startRow.addView(startHint, shLp);
+        box.addView(startRow, srLp);
+
+        box.addView(mkLabel(zip ? "压缩包内文件名预览" : "文件名预览", 0xFF8E8E93, 12), new LinearLayout.LayoutParams(MATCH, WRAP));
+        final TextView previewTv = mkLabel("", 0xFFE0E0E5, 13);
+        previewTv.setTypeface(Typeface.MONOSPACE);
+        previewTv.setPadding(0, dp(2), 0, dp(4));
+        box.addView(previewTv, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        final Runnable updatePreview = new Runnable() {
+            @Override
+            public void run() {
+                String base = FileNameGenerator.sanitizeBase(nameEt.getText().toString());
+                int st = parseIntSafe(startEt.getText().toString(), 1);
+                if (st < 1) st = 1;
+                int n = itemsCopy.size();
+                if (base.isEmpty()) {
+                    previewTv.setText("（请输入有效名称）");
+                    return;
+                }
+                int width = FileNameGenerator.numberWidth(st, n);
+                StringBuilder sb = new StringBuilder();
+                if (zip) {
+                    sb.append(FileNameGenerator.fileName(base, st, width, FileNameGenerator.extFor(itemsCopy.get(0))));
+                    if (n > 1) {
+                        sb.append("\n……\n");
+                        sb.append(FileNameGenerator.fileName(base, st + n - 1, width, FileNameGenerator.extFor(itemsCopy.get(n - 1))));
+                    }
+                    sb.append("\n压缩包：").append(base).append(".zip");
+                } else {
+                    int show = Math.min(3, n);
+                    for (int i = 0; i < show; i++) {
+                        sb.append(FileNameGenerator.fileName(base, st + i, width, FileNameGenerator.extFor(itemsCopy.get(i)))).append("\n");
+                    }
+                    if (n > 4) sb.append("……\n");
+                    if (n > 3) {
+                        sb.append(FileNameGenerator.fileName(base, st + n - 1, width, FileNameGenerator.extFor(itemsCopy.get(n - 1))));
+                    } else {
+                        if (sb.length() > 0 && sb.charAt(sb.length() - 1) == '\n') sb.setLength(sb.length() - 1);
+                    }
+                }
+                previewTv.setText(sb.toString());
+            }
+        };
+        TextWatcher tw = new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                updatePreview.run();
+            }
+        };
+        nameEt.addTextChangedListener(tw);
+        startEt.addTextChangedListener(tw);
+        updatePreview.run();
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box, new ScrollView.LayoutParams(MATCH, WRAP));
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle(zip ? "导出 ZIP" : "批量保存到相册")
+                .setView(sv)
+                .setPositiveButton(zip ? "选择位置并导出" : "开始保存", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface dialog) {
+                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String base = FileNameGenerator.sanitizeBase(nameEt.getText().toString());
+                        int start = parseIntSafe(startEt.getText().toString(), -1);
+                        if (base.isEmpty()) {
+                            toast("请输入有效的名称（支持中文、英文、数字和空格）");
+                            return;
+                        }
+                        if (start < 1 || start > 999999) {
+                            toast("起始编号需为 1–999999 的数字");
+                            return;
+                        }
+                        if (zip) {
+                            dlg.dismiss();
+                            pendingZipItems = itemsCopy;
+                            pendingZipBase = base;
+                            pendingZipStart = start;
+                            pendingZipRef = currentRef;
+                            pendingZipTitle = pageTitle;
+                            launchZipPicker(base);
+                        } else {
+                            dlg.dismiss();
+                            startAlbumSave(itemsCopy, base, start);
+                        }
+                    }
+                });
+            }
+        });
+        dlg.show();
     }
+
+    // ---------- 方式 A：批量保存散图到相册 ----------
+
+    private void startAlbumSave(final List<ImageItem> items, final String base, final int start) {
+        List<String> conflicts = findAlbumConflicts(base, start, items);
+        if (conflicts.isEmpty()) {
+            proceedAlbumSave(items, base, start);
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("存在同名文件")
+                .setMessage("相册中已存在 " + conflicts.size() + " 个同名文件，例如：" + conflicts.get(0)
+                        + "\n\n为避免覆盖已有文件，请更改名称，或让整批名称自动追加编号。")
+                .setPositiveButton("自动追加编号", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        String nb = autoNumberedBase(base, start, items);
+                        if (nb == null) {
+                            toast("无法生成不冲突的名称，请更改名称");
+                            showNamingDialog(false, base, start);
+                            return;
+                        }
+                        proceedAlbumSave(items, nb, start);
+                        toast("已使用新名称：" + nb);
+                    }
+                })
+                .setNeutralButton("更改名称", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        showNamingDialog(false, base, start);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private List<String> findAlbumConflicts(String base, int start, List<ImageItem> items) {
+        int width = FileNameGenerator.numberWidth(start, items.size());
+        Set<String> existing = queryAlbumNames();
+        List<String> conflicts = new ArrayList<>();
+        for (int i = 0; i < items.size(); i++) {
+            String name = FileNameGenerator.fileName(base, start + i, width, FileNameGenerator.extFor(items.get(i)));
+            if (existing.contains(name)) conflicts.add(name);
+        }
+        return conflicts;
+    }
+
+    private Set<String> queryAlbumNames() {
+        Set<String> out = new HashSet<>();
+        if (Build.VERSION.SDK_INT >= 29) {
+            Cursor c = null;
+            try {
+                ContentResolver cr = getContentResolver();
+                String col = MediaStore.Images.Media.DISPLAY_NAME;
+                String rel = MediaStore.Images.Media.RELATIVE_PATH;
+                c = cr.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, new String[]{col},
+                        rel + "=? OR " + rel + "=?",
+                        new String[]{Environment.DIRECTORY_PICTURES + "/WebImageCatcher/", Environment.DIRECTORY_PICTURES + "/WebImageCatcher"},
+                        null);
+                if (c != null) {
+                    while (c.moveToNext()) {
+                        String n = c.getString(0);
+                        if (n != null) out.add(n);
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                if (c != null) {
+                    try {
+                        c.close();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        } else {
+            File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "WebImageCatcher");
+            File[] files = dir.listFiles();
+            if (files != null) {
+                for (File f : files) {
+                    if (f.isFile()) out.add(f.getName());
+                }
+            }
+        }
+        return out;
+    }
+
+    private String autoNumberedBase(String base, int start, List<ImageItem> items) {
+        for (int k = 2; k <= 999; k++) {
+            String candidate = FileNameGenerator.sanitizeBase(base + "_" + k);
+            if (candidate.isEmpty()) continue;
+            if (findAlbumConflicts(candidate, start, items).isEmpty()) return candidate;
+        }
+        return null;
+    }
+
+    private void openDownloadPanelForSubmit() {
+        pickerPanel.setVisibility(View.GONE);
+        dlPanel.setVisibility(View.VISIBLE);
+        resetZipDialogState();
+    }
+
+    private void proceedAlbumSave(List<ImageItem> items, String base, int start) {
+        if (controller.isSubmitting()) {
+            toast("正在创建任务，请稍候…");
+            return;
+        }
+        openDownloadPanelForSubmit();
+        controller.submitAlbum(items, base, start, currentRef, pageTitle);
+        toast("已加入保存队列：" + base + "_001 起，共 " + items.size() + " 张");
+    }
+
+    // ---------- 方式 B：导出 ZIP 压缩包 ----------
+
+    private void launchZipPicker(String base) {
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_TITLE, base + ".zip");
+            startActivityForResult(i, REQ_ZIP);
+        } catch (Throwable e) {
+            pendingZipItems = null;
+            toast("无法打开系统文件选择器：" + e.getClass().getSimpleName());
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != REQ_ZIP) return;
+        final List<ImageItem> items = pendingZipItems;
+        final String base = pendingZipBase;
+        final int start = pendingZipStart;
+        final String ref = pendingZipRef;
+        final String title = pendingZipTitle;
+        pendingZipItems = null;
+        pendingZipBase = null;
+        pendingZipRef = null;
+        pendingZipTitle = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            toast("已取消导出");
+            return;
+        }
+        if (items == null || items.isEmpty() || base == null) return;
+        Uri uri = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(uri,
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Throwable ignored) {
+        }
+        if (controller.isSubmitting()) {
+            toast("正在创建任务，请稍候…");
+            return;
+        }
+        openDownloadPanelForSubmit();
+        controller.submitZip(items, base, start, uri.toString(), ref, title);
+        toast("已开始导出 ZIP：" + base + ".zip（" + items.size() + " 张）");
+    }
+
+    // ==================== 下载任务面板 ====================
 
     private void showDownloadPanel() {
         pickerPanel.setVisibility(View.GONE);
         dlPanel.setVisibility(View.VISIBLE);
+        resetZipDialogState();
         controller.refresh();
+        if (lastSnapshot != null) maybeShowZipDialog(lastSnapshot);
     }
 
-    // ==================== DownloadController 回调 ====================
+    private void resetZipDialogState() {
+        zipDlgBatch = -1;
+        zipDlgState = -1;
+        zipDlgShown = false;
+    }
 
     @Override
     public void onBatchCreated(long batchId) {
         showCompletedOnly = false;
         if (toggleCompletedBtn != null) toggleCompletedBtn.setText("查看已完成");
+        resetZipDialogState();
     }
 
     @Override
     public void onBatchSnapshot(DownloadController.BatchSnapshot snap) {
         lastSnapshot = snap;
         renderDownloadPanel(snap);
+        maybeShowZipDialog(snap);
     }
 
     private void renderDownloadPanel(DownloadController.BatchSnapshot snap) {
@@ -826,18 +2021,62 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         int failed = snap.failed;
         int running = snap.running;
         int waiting = snap.waiting;
+        int skipped = snap.skipped;
+        boolean isZip = snap.batchId >= 0 && snap.type == DownloadStore.TYPE_ZIP;
+        int effectiveTotal = Math.max(0, total - skipped);
 
         if (snap.batchId < 0) {
             dlSubtitle.setText("暂无下载记录");
         } else {
             String time = new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(snap.createdAt));
-            String title = snap.title == null ? "" : snap.title.trim();
-            if (title.length() > 18) title = title.substring(0, 18) + "…";
-            dlSubtitle.setText("批次 #" + snap.batchId + (title.isEmpty() ? "" : " · " + title) + " · " + time);
+            String name = snap.baseName != null && !snap.baseName.isEmpty() ? snap.baseName
+                    : (snap.title == null ? "" : snap.title.trim());
+            if (name.length() > 18) name = name.substring(0, 18) + "…";
+            dlSubtitle.setText((isZip ? "[ZIP] " : "[相册] ") + (name.isEmpty() ? "未命名" : name)
+                    + " · #" + snap.batchId + " · " + time);
         }
-        dlCountTv.setText("已保存 " + success + " / " + total + " 张");
-        dlProgressBar.setProgress(total > 0 ? (success * 100 / total) : 0);
-        dlStatsTv.setText("下载中 " + running + "    等待中 " + waiting + "    失败 " + failed);
+
+        String countText;
+        int progress;
+        if (isZip) {
+            switch (snap.state) {
+                case DownloadStore.ZS_PACKING:
+                    countText = "正在打包 " + snap.packed + " / " + effectiveTotal + " 张";
+                    progress = effectiveTotal > 0 ? snap.packed * 100 / effectiveTotal : 0;
+                    break;
+                case DownloadStore.ZS_NEED_DECISION:
+                    countText = "已下载 " + success + " / " + total + " 张，有 " + failed + " 张失败";
+                    progress = total > 0 ? success * 100 / total : 0;
+                    break;
+                case DownloadStore.ZS_PAUSED_STORAGE:
+                    countText = "已暂停（存储空间不足）  已下载 " + success + " / " + total + " 张";
+                    progress = total > 0 ? success * 100 / total : 0;
+                    break;
+                case DownloadStore.ZS_PACK_FAILED:
+                    countText = "打包失败：" + (snap.stateMsg == null ? "" : snap.stateMsg);
+                    progress = 0;
+                    break;
+                case DownloadStore.ZS_DONE:
+                    countText = "已导出 " + success + " / " + effectiveTotal + " 张";
+                    progress = 100;
+                    break;
+                case DownloadStore.ZS_CANCELLED:
+                    countText = "已取消导出";
+                    progress = total > 0 ? success * 100 / total : 0;
+                    break;
+                default:
+                    countText = "已下载 " + success + " / " + total + " 张";
+                    progress = total > 0 ? success * 100 / total : 0;
+                    break;
+            }
+        } else {
+            countText = "已保存 " + success + " / " + total + " 张";
+            progress = total > 0 ? success * 100 / total : 0;
+        }
+        dlCountTv.setText(countText);
+        dlProgressBar.setProgress(Math.max(0, Math.min(100, progress)));
+        dlStatsTv.setText("下载中 " + running + "    等待中 " + waiting + "    失败 " + failed
+                + (skipped > 0 ? "    已跳过 " + skipped : ""));
 
         // 底部入口提示当前状态
         if (running + waiting > 0) {
@@ -848,8 +2087,32 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             downloadTaskBtn.setText("下载任务");
         }
 
-        retryFailedBtn.setEnabled(failed > 0);
-        retryFailedBtn.setAlpha(failed > 0 ? 1f : 0.4f);
+        // 重试 / 继续导出 按钮
+        boolean canRetry;
+        String retryLabel;
+        if (isZip) {
+            if (snap.state == DownloadStore.ZS_PAUSED_STORAGE) {
+                canRetry = true;
+                retryLabel = "继续导出";
+            } else if (snap.state == DownloadStore.ZS_PACK_FAILED) {
+                canRetry = true;
+                retryLabel = "重试打包";
+            } else {
+                canRetry = failed > 0 && snap.state != DownloadStore.ZS_CANCELLED && snap.state != DownloadStore.ZS_DONE;
+                retryLabel = "仅重试失败项";
+            }
+        } else {
+            canRetry = failed > 0;
+            retryLabel = "仅重试失败项";
+        }
+        retryFailedBtn.setText(retryLabel);
+        retryFailedBtn.setEnabled(canRetry);
+        retryFailedBtn.setAlpha(canRetry ? 1f : 0.4f);
+
+        boolean canCancel = isZip && snap.state != DownloadStore.ZS_DONE && snap.state != DownloadStore.ZS_CANCELLED;
+        zipCancelBtn.setVisibility(canCancel ? View.VISIBLE : View.GONE);
+
+        renderOngoing(snap.ongoing, snap.batchId);
 
         List<DownloadStore.Task> show = new ArrayList<>();
         if (snap.tasks != null) {
@@ -858,9 +2121,211 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 show.add(t);
             }
         }
-        dlEmptyTv.setText(showCompletedOnly ? "还没有已完成的任务" : "还没有下载任务，抓取图片后勾选下载即可");
+        dlEmptyTv.setText(showCompletedOnly ? "还没有已完成的任务" : "还没有下载任务，抓取图片后勾选保存即可");
         taskAdapter.setTasks(show);
         taskAdapter.notifyDataSetChanged();
+    }
+
+    private void renderOngoing(List<DownloadStore.Batch> list, long currentId) {
+        dlOngoingBox.removeAllViews();
+        if (list == null) {
+            dlOngoingBox.setVisibility(View.GONE);
+            return;
+        }
+        List<DownloadStore.Batch> others = new ArrayList<>();
+        for (DownloadStore.Batch b : list) {
+            if (b.id == currentId) continue;
+            if (b.state == DownloadStore.ZS_DONE || b.state == DownloadStore.ZS_CANCELLED) continue;
+            others.add(b);
+        }
+        if (others.isEmpty()) {
+            dlOngoingBox.setVisibility(View.GONE);
+            return;
+        }
+        dlOngoingBox.setVisibility(View.VISIBLE);
+        TextView head = mkLabel("其他进行中 / 待处理任务", 0xFF8E8E93, 11);
+        dlOngoingBox.addView(head, new LinearLayout.LayoutParams(MATCH, WRAP));
+        for (final DownloadStore.Batch b : others) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(dp(8), dp(6), dp(8), dp(6));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(0xFF222226);
+            bg.setCornerRadius(dp(6));
+            row.setBackground(bg);
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+            rlp.topMargin = dp(4);
+            boolean zip = b.type == DownloadStore.TYPE_ZIP;
+            String name = b.displayName();
+            if (name.length() > 16) name = name.substring(0, 16) + "…";
+            String line1 = (zip ? "[ZIP] " : "[相册] ") + name + "    " + ongoingText(b);
+            TextView t1 = mkLabel(line1, 0xFFE5E5EA, 13);
+            t1.setSingleLine(true);
+            t1.setEllipsize(TextUtils.TruncateAt.END);
+            row.addView(t1, new LinearLayout.LayoutParams(MATCH, WRAP));
+            ProgressBar pb = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            pb.setMax(100);
+            pb.setProgress(ongoingPercent(b));
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(MATCH, dp(4));
+            plp.topMargin = dp(4);
+            row.addView(pb, plp);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showCompletedOnly = false;
+                    toggleCompletedBtn.setText("查看已完成");
+                    resetZipDialogState();
+                    controller.showBatch(b.id);
+                }
+            });
+            dlOngoingBox.addView(row, rlp);
+        }
+    }
+
+    private static String ongoingText(DownloadStore.Batch b) {
+        if (b.type == DownloadStore.TYPE_ZIP) {
+            int eff = Math.max(0, b.total - b.skipped);
+            switch (b.state) {
+                case DownloadStore.ZS_PACKING:
+                    return "正在打包 " + b.packed + " / " + eff + " 张";
+                case DownloadStore.ZS_DONE:
+                    return "已导出 " + b.success + " / " + eff + " 张";
+                case DownloadStore.ZS_NEED_DECISION:
+                    return "待处理：" + b.failed + " 张下载失败";
+                case DownloadStore.ZS_PAUSED_STORAGE:
+                    return "已暂停：存储空间不足";
+                case DownloadStore.ZS_PACK_FAILED:
+                    return "打包失败";
+                case DownloadStore.ZS_CANCELLED:
+                    return "已取消";
+                default:
+                    return "已下载 " + b.success + " / " + b.total + " 张";
+            }
+        }
+        return "已保存 " + b.success + " / " + b.total + " 张" + (b.failed > 0 ? "（失败 " + b.failed + "）" : "");
+    }
+
+    private static int ongoingPercent(DownloadStore.Batch b) {
+        if (b.type == DownloadStore.TYPE_ZIP && b.state == DownloadStore.ZS_PACKING) {
+            int eff = Math.max(0, b.total - b.skipped);
+            return eff > 0 ? b.packed * 100 / eff : 0;
+        }
+        if (b.type == DownloadStore.TYPE_ZIP && b.state == DownloadStore.ZS_DONE) return 100;
+        return b.total > 0 ? b.success * 100 / b.total : 0;
+    }
+
+    // ---------- ZIP 状态弹窗（失败决策 / 空间不足 / 打包失败） ----------
+
+    private void maybeShowZipDialog(final DownloadController.BatchSnapshot snap) {
+        if (snap == null || snap.batchId < 0 || snap.type != DownloadStore.TYPE_ZIP) return;
+        if (isFinishing()) return;
+        int st = snap.state;
+        boolean need = st == DownloadStore.ZS_NEED_DECISION || st == DownloadStore.ZS_PAUSED_STORAGE
+                || st == DownloadStore.ZS_PACK_FAILED;
+        if (!need) {
+            if (zipDlgBatch != snap.batchId || zipDlgState != st) {
+                zipDlgBatch = snap.batchId;
+                zipDlgState = st;
+                zipDlgShown = false;
+            }
+            return;
+        }
+        if (zipDlgBatch == snap.batchId && zipDlgState == st && zipDlgShown) return;
+        zipDlgBatch = snap.batchId;
+        zipDlgState = st;
+        zipDlgShown = true;
+        final long id = snap.batchId;
+        final int failed = snap.failed;
+        final int success = snap.success;
+        if (st == DownloadStore.ZS_NEED_DECISION && failed > 0) {
+            new AlertDialog.Builder(this)
+                    .setTitle("有 " + failed + " 张图片下载失败")
+                    .setMessage("已成功下载 " + success + " 张。\n\n可以重试失败项（保留原有序号），或跳过失败图片，仅打包成功项并重新从起始编号连续编号。")
+                    .setPositiveButton("重试失败项", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            controller.retryFailed(id);
+                        }
+                    })
+                    .setNeutralButton("跳过并打包", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            confirmSkipFailed(id, failed, success);
+                        }
+                    })
+                    .setNegativeButton("取消任务", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            confirmCancelZip(id);
+                        }
+                    })
+                    .show();
+        } else if (st == DownloadStore.ZS_PAUSED_STORAGE) {
+            new AlertDialog.Builder(this)
+                    .setTitle("存储空间不足，任务已暂停")
+                    .setMessage("已下载 " + success + " / " + snap.total + " 张。请清理设备空间后点“继续导出”。")
+                    .setPositiveButton("继续导出", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            controller.resumeZip(id);
+                        }
+                    })
+                    .setNeutralButton("取消导出", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            confirmCancelZip(id);
+                        }
+                    })
+                    .setNegativeButton("稍后", null)
+                    .show();
+        } else if (st == DownloadStore.ZS_PACK_FAILED) {
+            String msg = snap.stateMsg == null || snap.stateMsg.isEmpty() ? "写入压缩包失败" : snap.stateMsg;
+            new AlertDialog.Builder(this)
+                    .setTitle("导出 ZIP 失败")
+                    .setMessage(msg + "\n\n原图暂存仍然保留，可直接重试打包，或取消任务清理临时文件。")
+                    .setPositiveButton("重试打包", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            controller.retryZipPack(id);
+                        }
+                    })
+                    .setNeutralButton("取消任务", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            confirmCancelZip(id);
+                        }
+                    })
+                    .setNegativeButton("稍后", null)
+                    .show();
+        }
+    }
+
+    private void confirmSkipFailed(final long id, int failed, int success) {
+        new AlertDialog.Builder(this)
+                .setTitle("跳过失败图片并继续打包？")
+                .setMessage("将跳过 " + failed + " 张失败图片，仅打包 " + success + " 张成功图片，并按起始编号重新从 001 样式连续编号。\n\n失败图片不会写入压缩包。")
+                .setPositiveButton("确认跳过并打包", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        controller.skipFailedAndPack(id);
+                    }
+                })
+                .setNegativeButton("返回", null)
+                .show();
+    }
+
+    private void confirmCancelZip(final long id) {
+        new AlertDialog.Builder(this)
+                .setTitle("取消导出 ZIP？")
+                .setMessage("将删除已下载的暂存文件和未完成的压缩包（已保存的记录保留在历史批次中）。")
+                .setPositiveButton("确认取消", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        controller.cancelZip(id);
+                    }
+                })
+                .setNegativeButton("继续导出", null)
+                .show();
     }
 
     @Override
@@ -880,10 +2345,13 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
                 for (int i = 0; i < batches.size(); i++) {
                     DownloadStore.Batch b = batches.get(i);
-                    String title = b.title == null ? "" : b.title.trim();
+                    String title = b.displayName().trim();
                     if (title.length() > 14) title = title.substring(0, 14) + "…";
-                    labels[i] = "#" + b.id + " · " + fmt.format(new Date(b.createdAt)) + " · 成功 " + b.success + "/" + b.total
-                            + (title.isEmpty() ? "" : " · " + title);
+                    String tag = b.type == DownloadStore.TYPE_ZIP ? "[ZIP] " : "[相册] ";
+                    String state = b.type == DownloadStore.TYPE_ZIP && b.state == DownloadStore.ZS_CANCELLED ? " · 已取消"
+                            : (b.type == DownloadStore.TYPE_ZIP && b.state == DownloadStore.ZS_DONE ? " · 已完成" : "");
+                    labels[i] = tag + "#" + b.id + " · " + fmt.format(new Date(b.createdAt)) + " · 成功 " + b.success + "/" + b.total
+                            + state + (title.isEmpty() ? "" : " · " + title);
                 }
                 new AlertDialog.Builder(MainActivity.this)
                         .setTitle("历史批次")
@@ -892,6 +2360,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                             public void onClick(DialogInterface dialog, int which) {
                                 showCompletedOnly = false;
                                 toggleCompletedBtn.setText("查看已完成");
+                                resetZipDialogState();
                                 dlPanel.setVisibility(View.VISIBLE);
                                 pickerPanel.setVisibility(View.GONE);
                                 controller.showBatch(batches.get(which).id);
@@ -946,7 +2415,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 name.setTextColor(Color.WHITE);
                 name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
                 name.setSingleLine(true);
-                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
                 LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
                 nlp.leftMargin = dp(6);
                 row.addView(name, nlp);
@@ -971,6 +2440,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             }
 
             DownloadStore.Task t = data.get(position);
+            h.name.setPaintFlags(h.name.getPaintFlags() & ~Paint.STRIKE_THRU_TEXT_FLAG);
             h.name.setText(t.name);
             if (t.status == DownloadStore.ST_SUCCESS) {
                 h.icon.setText("✓");
@@ -985,6 +2455,13 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 h.name.setTextColor(0xFFFF8A8D);
                 h.info.setText(t.error == null || t.error.isEmpty() ? "失败" : t.error);
                 h.info.setTextColor(0xFFFF8A8D);
+            } else if (t.status == DownloadStore.ST_SKIPPED) {
+                h.icon.setText("—");
+                h.icon.setTextColor(0xFF8E8E93);
+                h.name.setTextColor(0xFF8E8E93);
+                h.name.setPaintFlags(h.name.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+                h.info.setText("已跳过");
+                h.info.setTextColor(0xFF8E8E93);
             } else if (t.status == DownloadStore.ST_RUNNING) {
                 h.icon.setText("↓");
                 h.icon.setTextColor(0xFF64D2FF);
@@ -1209,6 +2686,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onPause() {
         super.onPause();
+        saveSelectionState();
         if (controller != null) controller.detach();
         if (webView != null) webView.onPause();
         CookieManager.getInstance().flush();
@@ -1217,6 +2695,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onDestroy() {
         stopScroll();
+        saveSelectionState();
         if (scanner != null) scanner.cancel();
         if (thumbs != null) thumbs.shutdown();
         if (controller != null) controller.shutdown();

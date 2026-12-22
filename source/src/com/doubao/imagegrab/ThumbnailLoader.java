@@ -11,7 +11,6 @@ import android.util.LruCache;
 import android.webkit.CookieManager;
 
 import java.io.BufferedOutputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
@@ -32,13 +31,25 @@ import java.util.concurrent.Future;
  * - 内存缓存按「最大堆内存的 1/8、上限 32 MiB」计算容量（LruCache 以 KiB 计）；
  * - 默认 2 个线程，相同地址共享同一个进行中的请求；
  * - 大图先流式写入缓存目录临时文件，再从文件采样解码（不再把整张图读进内存，也没有 8MB 截断）；
- * - 快速滑动时可取消尚未开始且已不可见的任务。
+ * - 快速滑动时可取消尚未开始且已不可见的任务；
+ * - v1.3.0 起同时回传原图宽高（用于在网格里显示分辨率）。
  * 预览只影响列表显示，下载文件始终保持原始字节。
  */
 public class ThumbnailLoader {
 
     public interface Callback {
-        void onLoaded(String url, Bitmap bitmap);
+        /**
+         * @param bitmap 采样后的缩略图
+         * @param width  原图宽（命中缓存时为 0）
+         * @param height 原图高（命中缓存时为 0）
+         */
+        void onLoaded(String url, Bitmap bitmap, int width, int height);
+    }
+
+    private static class Loaded {
+        Bitmap bitmap;
+        int width;
+        int height;
     }
 
     private static final int THREADS = 2;
@@ -89,7 +100,7 @@ public class ThumbnailLoader {
     public void load(final String url, final Callback cb) {
         Bitmap hit = cache.get(url);
         if (hit != null) {
-            cb.onLoaded(url, hit);
+            cb.onLoaded(url, hit, 0, 0);
             return;
         }
         boolean needSubmit = false;
@@ -109,10 +120,9 @@ public class ThumbnailLoader {
             holder[0] = pool.submit(new Runnable() {
                 @Override
                 public void run() {
-                    Bitmap bm = fetch(url);
+                    final Loaded loaded = fetch(url);
                     try {
                         synchronized (lock) {
-                            // 只移除“自己”这个 future，避免和后来重新提交的任务串号
                             if (futures.get(url) == holder[0]) futures.remove(url);
                         }
                     } catch (Throwable ignored) {
@@ -122,19 +132,19 @@ public class ThumbnailLoader {
                         cbs = waiters.remove(url);
                     }
                     if (cbs == null || cbs.isEmpty()) return;
-                    final Bitmap result = bm;
                     mainHandler.post(new Runnable() {
                         @Override
                         public void run() {
+                            Bitmap result = loaded == null ? null : loaded.bitmap;
                             if (result != null && !result.isRecycled()) cache.put(url, result);
-                            for (Callback c : cbs) c.onLoaded(url, result);
+                            int w = loaded == null ? 0 : loaded.width;
+                            int h = loaded == null ? 0 : loaded.height;
+                            for (Callback c : cbs) c.onLoaded(url, result, w, h);
                         }
                     });
                 }
             });
             synchronized (lock) {
-                // 如果任务在线程池里已经跑完并移除了自己（极快的情况），这里再放回会留下过期条目，
-                // 所以放之前检查 waiters 是否还有该 url 的等待者。
                 if (waiters.containsKey(url)) futures.put(url, holder[0]);
             }
         }
@@ -164,7 +174,7 @@ public class ThumbnailLoader {
         }
     }
 
-    private Bitmap fetch(String url) {
+    private Loaded fetch(String url) {
         try {
             if (url == null || url.isEmpty()) return null;
             if (url.startsWith("data:image")) {
@@ -179,7 +189,11 @@ public class ThumbnailLoader {
                 if (o.outWidth <= 0 || o.outHeight <= 0) return null;
                 BitmapFactory.Options o2 = new BitmapFactory.Options();
                 o2.inSampleSize = sampleSize(o.outWidth, o.outHeight);
-                return BitmapFactory.decodeByteArray(data, 0, data.length, o2);
+                Loaded l = new Loaded();
+                l.bitmap = BitmapFactory.decodeByteArray(data, 0, data.length, o2);
+                l.width = o.outWidth;
+                l.height = o.outHeight;
+                return l;
             }
             if (!url.startsWith("http")) return null;
 
@@ -218,7 +232,11 @@ public class ThumbnailLoader {
                 if (o.outWidth <= 0 || o.outHeight <= 0) return null;
                 BitmapFactory.Options o2 = new BitmapFactory.Options();
                 o2.inSampleSize = sampleSize(o.outWidth, o.outHeight);
-                return BitmapFactory.decodeFile(tmp.getAbsolutePath(), o2);
+                Loaded l = new Loaded();
+                l.bitmap = BitmapFactory.decodeFile(tmp.getAbsolutePath(), o2);
+                l.width = o.outWidth;
+                l.height = o.outHeight;
+                return l;
             } finally {
                 //noinspection ResultOfMethodCallIgnored
                 tmp.delete();
