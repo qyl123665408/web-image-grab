@@ -1,17 +1,14 @@
 package com.doubao.imagegrab;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
-import android.content.ContentResolver;
-import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
-import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -20,23 +17,23 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.MediaStore;
-import android.provider.Settings;
 import android.util.Base64;
-import android.util.LruCache;
+import android.util.Base64InputStream;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
-import android.webkit.JavascriptInterface;
+import android.webkit.DownloadListener;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.AbsListView;
+import android.widget.AdapterView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -45,47 +42,30 @@ import android.widget.FrameLayout;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.net.URLDecoder;
-import java.net.URLEncoder;
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 
-public class MainActivity extends Activity {
+/**
+ * 主界面：内置浏览器 + 图片选择面板 + 下载任务面板。
+ * v1.2.0 起把扫描、缩略图、下载调度、任务存储、更新管理拆到独立类：
+ * ImageScanner / ThumbnailLoader / DownloadController / DownloadStore / ImageSaver / UpdateManager。
+ */
+public class MainActivity extends Activity implements ImageScanner.Listener,
+        DownloadController.Listener, UpdateManager.Listener {
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
-
-    // 清单地址用 jsDelivr 的 @latest（解析到最新 Release 标签），而不是 @main：
-    // @main 在各 CDN 节点的缓存要很久才刷新，曾出现全线路停在几个版本前的情况；
-    // @latest 指向的是不可变的标签快照，新发 Release 后很快就能取到新清单。
-    private static final String[] UPDATE_URLS = new String[]{
-            "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@latest/update.json",
-            "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@latest/update.json",
-            "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@latest/update.json",
-            "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/update.json"
-    };
-    private static final String UPDATE_APK_NAME = "update.apk";
 
     private WebView webView;
     private EditText urlInput;
@@ -96,52 +76,49 @@ public class MainActivity extends Activity {
     private Button selectAllBtn;
     private Button downloadBtn;
     private Button scrollBtn;
+    private Button downloadTaskBtn;
     private Button updateBtn;
 
-    private long currentVersionCode = 1;
-    private String currentVersionName = "1.0";
-    private boolean checkingUpdate = false;
-    private boolean updateDialogShowing = false;
-    private long updateDownloadId = -1;
-    private File pendingApk = null;
-    private List<String> pendingApkUrls = new ArrayList<>();
-    private int pendingApkUrlIndex = 0;
+    // 下载任务面板
+    private LinearLayout dlPanel;
+    private TextView dlSubtitle;
+    private ProgressBar dlProgressBar;
+    private TextView dlCountTv;
+    private TextView dlStatsTv;
+    private ListView dlList;
+    private TextView dlEmptyTv;
+    private Button retryFailedBtn;
+    private Button toggleCompletedBtn;
+    private Button historyBtn;
+    private TaskAdapter taskAdapter;
+    private boolean showCompletedOnly = false;
+    private DownloadController.BatchSnapshot lastSnapshot;
 
-    private final List<Img> images = new ArrayList<>();
+    private ImageScanner scanner;
+    private ThumbnailLoader thumbs;
+    private DownloadController controller;
+    private UpdateManager updateManager;
+
+    private final List<ImageItem> images = new ArrayList<>();
     private ImageAdapter adapter;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService pool = Executors.newFixedThreadPool(4);
-    private final LruCache<String, Bitmap> thumbCache = new LruCache<>(300);
 
     private volatile String currentRef = "";
     private String ua = "";
 
     private boolean scrolling = false;
     private int scrollTick = 0;
-
-    private static class Img {
-        String url;
-        int w;
-        int h;
-        boolean selected;
-
-        Img(String url, int w, int h) {
-            this.url = url;
-            this.w = w;
-            this.h = h;
-        }
-    }
+    private boolean updateDialogShowing = false;
 
     private static class Item {
         ImageView img;
         CheckBox cb;
     }
 
-    private static class UpdateInfo {
-        int versionCode;
-        String versionName;
-        List<String> apkUrls = new ArrayList<>();
-        String notes = "";
+    private static class TaskHolder {
+        TextView icon;
+        TextView name;
+        TextView info;
     }
 
     @Override
@@ -188,7 +165,7 @@ public class MainActivity extends Activity {
         urlInput.setLayoutParams(inputLp);
         urlInput.setOnEditorActionListener(new TextView.OnEditorActionListener() {
             @Override
-            public boolean onEditorAction(TextView v, int actionId, android.view.KeyEvent event) {
+            public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
                 go();
                 return true;
             }
@@ -212,7 +189,7 @@ public class MainActivity extends Activity {
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, new LinearLayout.LayoutParams(MATCH, dp(3)));
 
-        // ---------- 中间区域：WebView + 图片选择面板 ----------
+        // ---------- 中间区域：WebView + 下载任务面板 + 图片选择面板 ----------
         FrameLayout container = new FrameLayout(this);
 
         webView = new WebView(this);
@@ -236,8 +213,6 @@ public class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
-        webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
-
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
@@ -245,6 +220,7 @@ public class MainActivity extends Activity {
                 if (url != null) {
                     urlInput.setText(url);
                     currentRef = url;
+                    if (thumbs != null) thumbs.setReferer(url);
                 }
             }
 
@@ -252,6 +228,7 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 if (url != null) currentRef = url;
+                if (thumbs != null && url != null) thumbs.setReferer(url);
             }
         });
 
@@ -267,28 +244,111 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.setDownloadListener(new android.webkit.DownloadListener() {
+        webView.setDownloadListener(new DownloadListener() {
             @Override
             public void onDownloadStart(String url, String userAgent, String contentDisposition, String mimetype, long contentLength) {
                 if (url == null) return;
                 if (url.startsWith("blob:")) {
-                    toast("这是 blob 链接，请用“抓取本页图片”来保存");
+                    toast("这是 blob 链接，请用“抓取图片”来保存");
                     return;
                 }
                 if (url.startsWith("data:")) {
-                    boolean ok = saveDataUrl(url, 0);
-                    toast(ok ? "已保存到 相册/Pictures/WebImageCatcher" : "保存失败");
+                    saveDataDirect(url);
                     return;
                 }
                 if (url.startsWith("http")) {
-                    String ck = CookieManager.getInstance().getCookie(url);
-                    boolean ok = enqueue(url, currentRef, ck, mimetype, new HashSet<String>());
-                    toast(ok ? "已开始下载，保存到 相册/Pictures/WebImageCatcher" : "下载失败");
+                    directDownload(url, mimetype);
                 }
             }
         });
 
-        // 图片选择面板
+        buildDownloadPanel(container);
+        buildPickerPanel(container);
+
+        root.addView(container, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        // ---------- 底部操作栏：抓取图片 / 自动滚动 / 下载任务 / 检查更新 ----------
+        LinearLayout bottom = new LinearLayout(this);
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
+        bottom.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        bottom.setPadding(dp(6), dp(8), dp(6), dp(8));
+
+        Button sniffBtn = mkBottomBtn("抓取图片");
+        sniffBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                sniff();
+            }
+        });
+        bottom.addView(sniffBtn, bottomLp(0));
+
+        scrollBtn = mkBottomBtn("自动滚动");
+        scrollBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleScroll();
+            }
+        });
+        bottom.addView(scrollBtn, bottomLp(dp(5)));
+
+        downloadTaskBtn = mkBottomBtn("下载任务");
+        downloadTaskBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showDownloadPanel();
+            }
+        });
+        bottom.addView(downloadTaskBtn, bottomLp(dp(5)));
+
+        updateBtn = mkBottomBtn("检查更新");
+        updateBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                updateManager.checkForUpdate(true);
+            }
+        });
+        bottom.addView(updateBtn, bottomLp(0));
+
+        root.addView(bottom, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        setContentView(root);
+
+        // ---------- 模块初始化 ----------
+        thumbs = new ThumbnailLoader(this);
+        thumbs.setUserAgent(ua);
+
+        scanner = new ImageScanner(this, webView);
+        scanner.setListener(this);
+
+        controller = new DownloadController(this);
+        controller.setUserAgent(ua);
+        controller.setListener(this);
+
+        updateManager = new UpdateManager(this, ua);
+        updateManager.setListener(this);
+
+        if (Build.VERSION.SDK_INT < 29
+                && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
+        }
+
+        String startUrl = "https://cn.bing.com";
+        urlInput.setText(startUrl);
+        thumbs.setReferer(startUrl);
+        webView.loadUrl(startUrl);
+
+        // 启动后自动静默检查一次更新
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                updateManager.checkForUpdate(false);
+            }
+        }, 1800);
+    }
+
+    // ==================== 界面搭建 ====================
+
+    private void buildPickerPanel(FrameLayout container) {
         pickerPanel = new LinearLayout(this);
         pickerPanel.setOrientation(LinearLayout.VERTICAL);
         pickerPanel.setBackgroundColor(0xF2151517);
@@ -343,90 +403,186 @@ public class MainActivity extends Activity {
         grid.setVerticalScrollBarEnabled(false);
         adapter = new ImageAdapter();
         grid.setAdapter(adapter);
-        grid.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+        grid.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             @Override
-            public void onItemClick(android.widget.AdapterView<?> parent, View view, int position, long id) {
-                Img im = images.get(position);
+            public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
+                ImageItem im = images.get(position);
                 im.selected = !im.selected;
-                adapter.notifyDataSetChanged();
+                // 仅更新当前格子与计数，不刷新整个网格
+                Object tag = view.getTag();
+                if (tag instanceof Item) {
+                    Item holder = (Item) tag;
+                    holder.cb.setChecked(im.selected);
+                    holder.img.setAlpha(im.selected ? 1f : 0.55f);
+                }
                 updateHeader();
+            }
+        });
+        grid.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                if (scrollState == AbsListView.OnScrollListener.SCROLL_STATE_IDLE) {
+                    cancelInvisibleThumbs();
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
             }
         });
 
         pickerPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
         pickerPanel.addView(grid, new LinearLayout.LayoutParams(MATCH, 0, 1f));
         container.addView(pickerPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
-
-        root.addView(container, new LinearLayout.LayoutParams(MATCH, 0, 1f));
-
-        // ---------- 底部操作栏 ----------
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-        bottom.setBackgroundColor(Color.parseColor("#1C1C1E"));
-        bottom.setPadding(dp(8), dp(8), dp(8), dp(8));
-
-        Button sniffBtn = mkBtn("抓取图片");
-        sniffBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        sniffBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
-        sniffBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                sniff();
-            }
-        });
-        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        b1.rightMargin = dp(6);
-        bottom.addView(sniffBtn, b1);
-
-        scrollBtn = mkBtn("自动滚动");
-        scrollBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        scrollBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
-        scrollBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                toggleScroll();
-            }
-        });
-        LinearLayout.LayoutParams b2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        b2.rightMargin = dp(6);
-        bottom.addView(scrollBtn, b2);
-
-        updateBtn = mkBtn("检查更新");
-        updateBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        updateBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
-        updateBtn.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                checkForUpdate(true);
-            }
-        });
-        bottom.addView(updateBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
-
-        root.addView(bottom, new LinearLayout.LayoutParams(MATCH, WRAP));
-
-        setContentView(root);
-
-        readVersion();
-
-        if (Build.VERSION.SDK_INT < 29
-                && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 1);
-        }
-
-        String startUrl = "https://cn.bing.com";
-        urlInput.setText(startUrl);
-        webView.loadUrl(startUrl);
-
-        // 启动后自动静默检查一次更新
-        mainHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                checkForUpdate(false);
-            }
-        }, 1800);
     }
 
-    // ==================== 基础工具 ====================
+    private void buildDownloadPanel(FrameLayout container) {
+        dlPanel = new LinearLayout(this);
+        dlPanel.setOrientation(LinearLayout.VERTICAL);
+        dlPanel.setBackgroundColor(0xF2151517);
+        dlPanel.setVisibility(View.GONE);
+        dlPanel.setClickable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("下载任务");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.getPaint().setFakeBoldText(true);
+        header.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        Button collapseBtn = mkBtn("收起");
+        collapseBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dlPanel.setVisibility(View.GONE);
+            }
+        });
+        addHeaderBtn(header, collapseBtn);
+        dlPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(12), dp(10), dp(12), dp(4));
+
+        dlSubtitle = new TextView(this);
+        dlSubtitle.setTextColor(0xFF8E8E93);
+        dlSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        dlSubtitle.setText("暂无下载记录");
+        body.addView(dlSubtitle, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        dlCountTv = new TextView(this);
+        dlCountTv.setTextColor(Color.WHITE);
+        dlCountTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        dlCountTv.getPaint().setFakeBoldText(true);
+        dlCountTv.setText("已保存 0 / 0 张");
+        LinearLayout.LayoutParams cLp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        cLp.topMargin = dp(8);
+        body.addView(dlCountTv, cLp);
+
+        dlProgressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        dlProgressBar.setMax(100);
+        dlProgressBar.setProgress(0);
+        LinearLayout.LayoutParams pLp = new LinearLayout.LayoutParams(MATCH, dp(8));
+        pLp.topMargin = dp(6);
+        body.addView(dlProgressBar, pLp);
+
+        dlStatsTv = new TextView(this);
+        dlStatsTv.setTextColor(0xFFB0B0B5);
+        dlStatsTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        dlStatsTv.setText("下载中 0    等待中 0    失败 0");
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        sLp.topMargin = dp(6);
+        sLp.bottomMargin = dp(4);
+        body.addView(dlStatsTv, sLp);
+
+        dlPanel.addView(body, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        FrameLayout listWrap = new FrameLayout(this);
+        dlList = new ListView(this);
+        dlList.setDivider(null);
+        dlList.setDividerHeight(0);
+        dlList.setBackgroundColor(0xFF151517);
+        dlList.setVerticalScrollBarEnabled(false);
+        dlList.setClipToPadding(false);
+        dlList.setPadding(dp(4), 0, dp(4), 0);
+        taskAdapter = new TaskAdapter();
+        dlList.setAdapter(taskAdapter);
+        listWrap.addView(dlList, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        dlEmptyTv = new TextView(this);
+        dlEmptyTv.setTextColor(0xFF8E8E93);
+        dlEmptyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        dlEmptyTv.setGravity(Gravity.CENTER);
+        dlEmptyTv.setText("还没有下载任务，抓取图片后勾选下载即可");
+        listWrap.addView(dlEmptyTv, new FrameLayout.LayoutParams(MATCH, MATCH));
+        dlList.setEmptyView(dlEmptyTv);
+
+        dlPanel.addView(listWrap, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        footer.setPadding(dp(6), dp(8), dp(6), dp(8));
+
+        retryFailedBtn = mkFooterBtn("仅重试失败项");
+        retryFailedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                long id = controller.getDisplayBatchId();
+                if (id >= 0) controller.retryFailed(id);
+            }
+        });
+        footer.addView(retryFailedBtn, bottomLp(dp(4)));
+
+        toggleCompletedBtn = mkFooterBtn("查看已完成");
+        toggleCompletedBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCompletedOnly = !showCompletedOnly;
+                toggleCompletedBtn.setText(showCompletedOnly ? "查看全部" : "查看已完成");
+                if (lastSnapshot != null) renderDownloadPanel(lastSnapshot);
+            }
+        });
+        footer.addView(toggleCompletedBtn, bottomLp(dp(4)));
+
+        historyBtn = mkFooterBtn("历史批次");
+        historyBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHistoryDialog();
+            }
+        });
+        footer.addView(historyBtn, bottomLp(0));
+
+        dlPanel.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
+        container.addView(dlPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
+
+    private LinearLayout.LayoutParams bottomLp(int rightMargin) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        lp.rightMargin = rightMargin;
+        return lp;
+    }
+
+    private Button mkBottomBtn(String text) {
+        Button b = mkBtn(text);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setPadding(dp(2), dp(6), dp(2), dp(6));
+        return b;
+    }
+
+    private Button mkFooterBtn(String text) {
+        Button b = mkBtn(text);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setPadding(dp(4), dp(8), dp(4), dp(8));
+        return b;
+    }
 
     private int dp(int v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
@@ -441,24 +597,22 @@ public class MainActivity extends Activity {
         b.setPadding(dp(12), dp(6), dp(12), dp(6));
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xFF2E2E33);
-        bg.setCornerRadius(dp(16));
-        b.setBackground(bg);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0xFF2A2A2D);
+        g.setCornerRadius(dp(8));
+        b.setBackground(g);
         b.setStateListAnimator(null);
         return b;
     }
 
     private void addHeaderBtn(LinearLayout header, Button b) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(36));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(34));
         lp.leftMargin = dp(6);
         header.addView(b, lp);
     }
 
     private void toast(String msg) {
-        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
     }
 
     private void hideKeyboard() {
@@ -480,7 +634,7 @@ public class MainActivity extends Activity {
             u = "https://" + t;
         } else {
             try {
-                u = "https://www.bing.com/search?q=" + URLEncoder.encode(t, "UTF-8");
+                u = "https://www.bing.com/search?q=" + java.net.URLEncoder.encode(t, "UTF-8");
             } catch (Exception e) {
                 u = "https://cn.bing.com";
             }
@@ -491,75 +645,44 @@ public class MainActivity extends Activity {
         webView.loadUrl(u);
     }
 
-    // ==================== 抓取图片列表 ====================
-
-    public class Bridge {
-        @JavascriptInterface
-        public void onImages(final String json) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    handleImages(json);
-                }
-            });
-        }
-    }
-
-    private String loadAsset(String name) {
-        try (InputStream in = getAssets().open(name); ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
-            return new String(bo.toByteArray(), "UTF-8");
-        } catch (Exception e) {
-            return "";
-        }
-    }
+    // ==================== 抓取图片 ====================
 
     private void sniff() {
-        String url = webView.getUrl();
-        if (url == null || url.startsWith("about:")) {
-            toast("请先打开一个网页");
+        if (scanner.isScanning()) {
+            toast("正在抓取中，请稍候…");
             return;
         }
-        String js = loadAsset("scan.js");
-        if (js.isEmpty()) {
-            toast("脚本资源缺失");
-            return;
-        }
-        toast("正在分析页面图片…");
-        webView.evaluateJavascript(js, null);
+        scanner.scan();
     }
 
-    private void handleImages(String json) {
-        try {
-            JSONObject obj = new JSONObject(json);
-            JSONArray arr = obj.optJSONArray("imgs");
-            images.clear();
-            if (arr != null) {
-                for (int i = 0; i < arr.length(); i++) {
-                    JSONObject o = arr.getJSONObject(i);
-                    String u = o.optString("u");
-                    if (u == null || u.isEmpty()) continue;
-                    images.add(new Img(u, o.optInt("w"), o.optInt("h")));
-                }
-            }
-            if (images.isEmpty()) {
-                toast("没有发现可下载的图片，试试先点“自动滚动”加载图片");
-                return;
-            }
-            adapter.notifyDataSetChanged();
-            updateHeader();
-            pickerPanel.setVisibility(View.VISIBLE);
-            grid.setSelection(0);
-        } catch (Exception e) {
-            toast("解析图片列表失败");
+    @Override
+    public void onScanStart() {
+        toast("正在分析页面图片…");
+    }
+
+    @Override
+    public void onScanResult(List<ImageItem> items) {
+        images.clear();
+        if (items != null) images.addAll(items);
+        if (images.isEmpty()) {
+            toast("没有发现可下载的图片，试试先点“自动滚动”加载图片");
+            return;
         }
+        dlPanel.setVisibility(View.GONE);
+        adapter.notifyDataSetChanged();
+        updateHeader();
+        pickerPanel.setVisibility(View.VISIBLE);
+        grid.setSelection(0);
+    }
+
+    @Override
+    public void onScanError(String message) {
+        toast(message);
     }
 
     private void updateHeader() {
         int sel = 0;
-        for (Img im : images) if (im.selected) sel++;
+        for (ImageItem im : images) if (im.selected) sel++;
         countTv.setText("共 " + images.size() + " 张 · 已选 " + sel);
         downloadBtn.setText("下载 (" + sel + ")");
         selectAllBtn.setText(sel == images.size() ? "取消全选" : "全选");
@@ -567,14 +690,25 @@ public class MainActivity extends Activity {
 
     private void toggleSelectAll() {
         int sel = 0;
-        for (Img im : images) if (im.selected) sel++;
+        for (ImageItem im : images) if (im.selected) sel++;
         boolean selectAll = sel < images.size();
-        for (Img im : images) im.selected = selectAll;
+        for (ImageItem im : images) im.selected = selectAll;
         adapter.notifyDataSetChanged();
         updateHeader();
     }
 
-    // ==================== 缩略图加载 ====================
+    private void cancelInvisibleThumbs() {
+        if (thumbs == null || grid == null) return;
+        int first = grid.getFirstVisiblePosition();
+        int last = grid.getLastVisiblePosition();
+        Set<String> visible = new HashSet<>();
+        for (int i = Math.max(0, first); i <= Math.min(images.size() - 1, last); i++) {
+            visible.add(images.get(i).url);
+        }
+        thumbs.cancelExcept(visible);
+    }
+
+    // ==================== 图片选择网格 ====================
 
     private class ImageAdapter extends BaseAdapter {
         @Override
@@ -622,246 +756,361 @@ public class MainActivity extends Activity {
                 holder = (Item) convertView.getTag();
             }
 
-            Img item = images.get(position);
+            final ImageItem item = images.get(position);
             holder.cb.setChecked(item.selected);
             holder.img.setAlpha(item.selected ? 1f : 0.55f);
             holder.img.setTag(item.url);
-            Bitmap bm = thumbCache.get(item.url);
-            if (bm != null) {
-                holder.img.setImageBitmap(bm);
+            Bitmap cached = thumbs.peek(item.url);
+            if (cached != null && !cached.isRecycled()) {
+                holder.img.setImageBitmap(cached);
             } else {
                 holder.img.setImageDrawable(null);
-                loadThumb(item.url, holder.img);
+                final ImageView iv = holder.img;
+                thumbs.load(item.url, new ThumbnailLoader.Callback() {
+                    @Override
+                    public void onLoaded(String url, Bitmap bitmap) {
+                        if (bitmap != null && !bitmap.isRecycled() && url.equals(iv.getTag())) {
+                            iv.setImageBitmap(bitmap);
+                        }
+                    }
+                });
             }
             return convertView;
         }
     }
 
-    private void loadThumb(final String url, final ImageView iv) {
-        pool.submit(new Runnable() {
-            @Override
-            public void run() {
-                final Bitmap bm = fetchThumb(url);
-                if (bm != null) {
-                    thumbCache.put(url, bm);
-                    mainHandler.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (url.equals(iv.getTag())) {
-                                iv.setImageBitmap(bm);
-                            }
-                        }
-                    });
-                }
-            }
-        });
-    }
-
-    private Bitmap fetchThumb(String url) {
-        try {
-            byte[] data;
-            if (url.startsWith("data:image")) {
-                int comma = url.indexOf(',');
-                if (comma < 0) return null;
-                String meta = url.substring(5, comma);
-                if (!meta.contains("base64")) return null;
-                data = Base64.decode(url.substring(comma + 1), Base64.DEFAULT);
-            } else {
-                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(10000);
-                c.setReadTimeout(15000);
-                c.setInstanceFollowRedirects(true);
-                c.setRequestProperty("User-Agent", ua);
-                c.setRequestProperty("Accept", "image/avif,image/webp,image/*,*/*;q=0.8");
-                String ref = currentRef;
-                if (ref != null && !ref.isEmpty()) c.setRequestProperty("Referer", ref);
-                String ck = CookieManager.getInstance().getCookie(url);
-                if (ck != null) c.setRequestProperty("Cookie", ck);
-                int code = c.getResponseCode();
-                if (code / 100 != 2) {
-                    c.disconnect();
-                    return null;
-                }
-                try (InputStream in = c.getInputStream(); ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
-                    byte[] buf = new byte[16384];
-                    int n;
-                    while ((n = in.read(buf)) > 0) {
-                        bo.write(buf, 0, n);
-                        if (bo.size() > 8 * 1024 * 1024) break;
-                    }
-                    data = bo.toByteArray();
-                }
-                c.disconnect();
-            }
-
-            BitmapFactory.Options o = new BitmapFactory.Options();
-            o.inJustDecodeBounds = true;
-            BitmapFactory.decodeByteArray(data, 0, data.length, o);
-            if (o.outWidth <= 0 || o.outHeight <= 0) return null;
-            int sample = 1;
-            int target = 360;
-            while (o.outWidth / sample > target || o.outHeight / sample > target) sample *= 2;
-            BitmapFactory.Options o2 = new BitmapFactory.Options();
-            o2.inSampleSize = sample;
-            return BitmapFactory.decodeByteArray(data, 0, data.length, o2);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    // ==================== 下载 ====================
-
-    private String extFromMime(String mime) {
-        if (mime == null) return "";
-        String m = mime.toLowerCase(Locale.ROOT);
-        if (m.contains("jpeg") || m.contains("jpg")) return ".jpg";
-        if (m.contains("png")) return ".png";
-        if (m.contains("webp")) return ".webp";
-        if (m.contains("gif")) return ".gif";
-        if (m.contains("bmp")) return ".bmp";
-        if (m.contains("svg")) return ".svg";
-        if (m.contains("avif")) return ".avif";
-        return "";
-    }
-
-    private String mimeFromName(String name) {
-        String n = name.toLowerCase(Locale.ROOT);
-        if (n.endsWith(".jpg") || n.endsWith(".jpeg")) return "image/jpeg";
-        if (n.endsWith(".png")) return "image/png";
-        if (n.endsWith(".webp")) return "image/webp";
-        if (n.endsWith(".gif")) return "image/gif";
-        if (n.endsWith(".bmp")) return "image/bmp";
-        if (n.endsWith(".svg")) return "image/svg+xml";
-        if (n.endsWith(".avif")) return "image/avif";
-        return null;
-    }
-
-    private String fileNameFromUrl(String url, String mimeHint) {
-        try {
-            String path = Uri.parse(url).getLastPathSegment();
-            if (path != null) {
-                path = URLDecoder.decode(path, "UTF-8");
-                path = path.replaceAll("[\\\\/:*?\"<>|\\s]+", "_");
-                path = path.replaceAll("^\\.+", "");
-                if (path.length() > 80) {
-                    String ext = extFromMime(mimeHint);
-                    if (ext.isEmpty()) ext = ".jpg";
-                    path = path.substring(0, 60) + ext;
-                }
-                if (path.matches("(?i).*\\.(jpe?g|png|webp|gif|bmp|avif|svg)$")) return path;
-                String ext = extFromMime(mimeHint);
-                if (!ext.isEmpty() && !path.isEmpty() && !path.contains(".")) return path + ext;
-            }
-        } catch (Exception ignored) {
-        }
-        String ext = extFromMime(mimeHint);
-        if (ext.isEmpty()) ext = ".jpg";
-        return "img_" + System.currentTimeMillis() + ext;
-    }
-
-    private boolean enqueue(String url, String referer, String cookie, String mimeHint, Set<String> usedNames) {
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm == null) return false;
-            String name = fileNameFromUrl(url, mimeHint);
-            if (usedNames.contains(name)) {
-                int dot = name.lastIndexOf('.');
-                String base = dot > 0 ? name.substring(0, dot) : name;
-                String ext = dot > 0 ? name.substring(dot) : "";
-                int k = 2;
-                while (usedNames.contains(base + "_" + k + ext)) k++;
-                name = base + "_" + k + ext;
-            }
-            usedNames.add(name);
-
-            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-            req.addRequestHeader("User-Agent", ua);
-            if (referer != null && !referer.isEmpty()) req.addRequestHeader("Referer", referer);
-            if (cookie != null && !cookie.isEmpty()) req.addRequestHeader("Cookie", cookie);
-            req.setTitle(name);
-            req.setDescription("网页抓图");
-            String mime = mimeHint != null && mimeHint.startsWith("image/") ? mimeHint : mimeFromName(name);
-            if (mime != null) req.setMimeType(mime);
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setAllowedOverMetered(true);
-            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_PICTURES, "WebImageCatcher/" + name);
-            dm.enqueue(req);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private boolean saveDataUrl(String dataUrl, int index) {
-        try {
-            int comma = dataUrl.indexOf(',');
-            if (comma < 0) return false;
-            String meta = dataUrl.substring(5, comma);
-            String mime = meta.split(";")[0].trim();
-            if (mime.isEmpty()) mime = "image/png";
-            String data = dataUrl.substring(comma + 1);
-            byte[] bytes = meta.contains("base64")
-                    ? Base64.decode(data, Base64.DEFAULT)
-                    : data.getBytes("UTF-8");
-            String ext = extFromMime(mime);
-            if (ext.isEmpty()) ext = ".png";
-            String name = "img_" + System.currentTimeMillis() + "_" + index + ext;
-
-            if (Build.VERSION.SDK_INT >= 29) {
-                ContentValues cv = new ContentValues();
-                cv.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-                cv.put(MediaStore.Images.Media.MIME_TYPE, mime);
-                cv.put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/WebImageCatcher");
-                cv.put(MediaStore.Images.Media.IS_PENDING, 1);
-                ContentResolver cr = getContentResolver();
-                Uri uri = cr.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
-                if (uri == null) return false;
-                try (OutputStream os = cr.openOutputStream(uri)) {
-                    os.write(bytes);
-                }
-                cv.clear();
-                cv.put(MediaStore.Images.Media.IS_PENDING, 0);
-                cr.update(uri, cv, null, null);
-                return true;
-            } else {
-                File dir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "WebImageCatcher");
-                if (!dir.exists() && !dir.mkdirs()) return false;
-                File f = new File(dir, name);
-                try (FileOutputStream fo = new FileOutputStream(f)) {
-                    fo.write(bytes);
-                }
-                sendBroadcast(new Intent(Intent.ACTION_MEDIA_SCANNER_SCAN_FILE, Uri.fromFile(f)));
-                return true;
-            }
-        } catch (Throwable t) {
-            return false;
-        }
-    }
+    // ==================== 提交下载 ====================
 
     private void downloadSelected() {
-        List<Img> sel = new ArrayList<>();
-        for (Img im : images) if (im.selected) sel.add(im);
+        List<ImageItem> sel = new ArrayList<>();
+        for (ImageItem im : images) if (im.selected) sel.add(im);
         if (sel.isEmpty()) {
             toast("请先勾选要下载的图片");
             return;
         }
-        final String ref = webView.getUrl();
-        String cookie = ref != null ? CookieManager.getInstance().getCookie(ref) : null;
-        Set<String> usedNames = new HashSet<>();
-        int enq = 0;
-        int saved = 0;
-        int idx = 0;
-        for (Img im : sel) {
-            idx++;
-            if (im.url.startsWith("data:image")) {
-                if (saveDataUrl(im.url, idx)) saved++;
-            } else if (im.url.startsWith("http")) {
-                if (enqueue(im.url, ref, cookie, null, usedNames)) enq++;
+        if (controller.isSubmitting()) {
+            toast("正在创建下载任务，请稍候…");
+            return;
+        }
+        String ref = webView.getUrl();
+        String title = webView.getTitle();
+        // 立即显示下载任务面板（实际建任务、提交下载都在后台线程执行）
+        showDownloadPanel();
+        controller.submitBatch(sel, ref, title);
+        toast("已加入下载队列，共 " + sel.size() + " 张");
+    }
+
+    private void showDownloadPanel() {
+        pickerPanel.setVisibility(View.GONE);
+        dlPanel.setVisibility(View.VISIBLE);
+        controller.refresh();
+    }
+
+    // ==================== DownloadController 回调 ====================
+
+    @Override
+    public void onBatchCreated(long batchId) {
+        showCompletedOnly = false;
+        if (toggleCompletedBtn != null) toggleCompletedBtn.setText("查看已完成");
+    }
+
+    @Override
+    public void onBatchSnapshot(DownloadController.BatchSnapshot snap) {
+        lastSnapshot = snap;
+        renderDownloadPanel(snap);
+    }
+
+    private void renderDownloadPanel(DownloadController.BatchSnapshot snap) {
+        int total = snap.total;
+        int success = snap.success;
+        int failed = snap.failed;
+        int running = snap.running;
+        int waiting = snap.waiting;
+
+        if (snap.batchId < 0) {
+            dlSubtitle.setText("暂无下载记录");
+        } else {
+            String time = new SimpleDateFormat("MM-dd HH:mm", Locale.US).format(new Date(snap.createdAt));
+            String title = snap.title == null ? "" : snap.title.trim();
+            if (title.length() > 18) title = title.substring(0, 18) + "…";
+            dlSubtitle.setText("批次 #" + snap.batchId + (title.isEmpty() ? "" : " · " + title) + " · " + time);
+        }
+        dlCountTv.setText("已保存 " + success + " / " + total + " 张");
+        dlProgressBar.setProgress(total > 0 ? (success * 100 / total) : 0);
+        dlStatsTv.setText("下载中 " + running + "    等待中 " + waiting + "    失败 " + failed);
+
+        // 底部入口提示当前状态
+        if (running + waiting > 0) {
+            downloadTaskBtn.setText("下载中 " + (running + waiting));
+        } else if (failed > 0) {
+            downloadTaskBtn.setText("失败 " + failed);
+        } else {
+            downloadTaskBtn.setText("下载任务");
+        }
+
+        retryFailedBtn.setEnabled(failed > 0);
+        retryFailedBtn.setAlpha(failed > 0 ? 1f : 0.4f);
+
+        List<DownloadStore.Task> show = new ArrayList<>();
+        if (snap.tasks != null) {
+            for (DownloadStore.Task t : snap.tasks) {
+                if (showCompletedOnly && t.status != DownloadStore.ST_SUCCESS) continue;
+                show.add(t);
             }
         }
-        toast("已提交 " + enq + " 张下载" + (saved > 0 ? "，直接保存 " + saved + " 张" : "")
-                + "，保存位置：相册 / Pictures / WebImageCatcher");
-        if (enq + saved > 0) updateHeader();
+        dlEmptyTv.setText(showCompletedOnly ? "还没有已完成的任务" : "还没有下载任务，抓取图片后勾选下载即可");
+        taskAdapter.setTasks(show);
+        taskAdapter.notifyDataSetChanged();
+    }
+
+    @Override
+    public void onMessage(String message) {
+        toast(message);
+    }
+
+    private void showHistoryDialog() {
+        controller.requestHistory(new DownloadController.HistoryCallback() {
+            @Override
+            public void onHistory(final List<DownloadStore.Batch> batches) {
+                if (batches == null || batches.isEmpty()) {
+                    toast("暂无历史批次");
+                    return;
+                }
+                final String[] labels = new String[batches.size()];
+                SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+                for (int i = 0; i < batches.size(); i++) {
+                    DownloadStore.Batch b = batches.get(i);
+                    String title = b.title == null ? "" : b.title.trim();
+                    if (title.length() > 14) title = title.substring(0, 14) + "…";
+                    labels[i] = "#" + b.id + " · " + fmt.format(new Date(b.createdAt)) + " · 成功 " + b.success + "/" + b.total
+                            + (title.isEmpty() ? "" : " · " + title);
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("历史批次")
+                        .setItems(labels, new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                showCompletedOnly = false;
+                                toggleCompletedBtn.setText("查看已完成");
+                                dlPanel.setVisibility(View.VISIBLE);
+                                pickerPanel.setVisibility(View.GONE);
+                                controller.showBatch(batches.get(which).id);
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        });
+    }
+
+    // ==================== 下载列表适配器 ====================
+
+    private class TaskAdapter extends BaseAdapter {
+        private List<DownloadStore.Task> data = new ArrayList<>();
+
+        void setTasks(List<DownloadStore.Task> list) {
+            data = list == null ? new ArrayList<DownloadStore.Task>() : list;
+        }
+
+        @Override
+        public int getCount() {
+            return data.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return data.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            TaskHolder h;
+            if (convertView == null) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(9), dp(10), dp(9));
+
+                TextView icon = new TextView(MainActivity.this);
+                icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                icon.setWidth(dp(24));
+                icon.setGravity(Gravity.CENTER);
+                row.addView(icon);
+
+                TextView name = new TextView(MainActivity.this);
+                name.setTextColor(Color.WHITE);
+                name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                name.setSingleLine(true);
+                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+                nlp.leftMargin = dp(6);
+                row.addView(name, nlp);
+
+                TextView info = new TextView(MainActivity.this);
+                info.setTextColor(0xFF9A9AA0);
+                info.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                info.setSingleLine(true);
+                info.setGravity(Gravity.END);
+                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                ilp.leftMargin = dp(8);
+                row.addView(info, ilp);
+
+                h = new TaskHolder();
+                h.icon = icon;
+                h.name = name;
+                h.info = info;
+                row.setTag(h);
+                convertView = row;
+            } else {
+                h = (TaskHolder) convertView.getTag();
+            }
+
+            DownloadStore.Task t = data.get(position);
+            h.name.setText(t.name);
+            if (t.status == DownloadStore.ST_SUCCESS) {
+                h.icon.setText("✓");
+                h.icon.setTextColor(0xFF4CD964);
+                h.name.setTextColor(Color.WHITE);
+                long size = t.totalBytes > 0 ? t.totalBytes : t.doneBytes;
+                h.info.setText(Util.humanSize(size));
+                h.info.setTextColor(0xFF9A9AA0);
+            } else if (t.status == DownloadStore.ST_FAILED) {
+                h.icon.setText("×");
+                h.icon.setTextColor(0xFFFF5A5F);
+                h.name.setTextColor(0xFFFF8A8D);
+                h.info.setText(t.error == null || t.error.isEmpty() ? "失败" : t.error);
+                h.info.setTextColor(0xFFFF8A8D);
+            } else if (t.status == DownloadStore.ST_RUNNING) {
+                h.icon.setText("↓");
+                h.icon.setTextColor(0xFF64D2FF);
+                h.name.setTextColor(Color.WHITE);
+                if (t.totalBytes > 0) {
+                    h.info.setText(Util.humanSize(t.doneBytes) + " / " + Util.humanSize(t.totalBytes));
+                } else {
+                    h.info.setText(Util.humanSize(t.doneBytes));
+                }
+                h.info.setTextColor(0xFF9A9AA0);
+            } else {
+                h.icon.setText("…");
+                h.icon.setTextColor(0xFF8E8E93);
+                h.name.setTextColor(0xFFB0B0B5);
+                h.info.setText(t.error == null || t.error.isEmpty() ? "等待中" : t.error);
+                h.info.setTextColor(0xFF9A9AA0);
+            }
+            return convertView;
+        }
+    }
+
+    // ==================== UpdateManager 回调 ====================
+
+    @Override
+    public void onChecking(boolean manual) {
+        if (manual && updateBtn != null) updateBtn.setText("检查中…");
+    }
+
+    @Override
+    public void onCheckFinished(boolean manual) {
+        if (updateBtn != null) updateBtn.setText("检查更新");
+    }
+
+    @Override
+    public void onUpdateFound(final UpdateManager.UpdateInfo info) {
+        if (updateBtn != null) updateBtn.setText("有新版 v" + info.versionName);
+        if (isFinishing() || updateDialogShowing) return;
+        updateDialogShowing = true;
+        String notes = info.notes == null ? "" : info.notes.trim();
+        if (notes.isEmpty()) notes = "修复问题并改进体验";
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        b.setTitle("发现新版本 v" + info.versionName);
+        b.setMessage("当前版本 v" + updateManager.getCurrentVersionName() + "\n\n更新内容：\n" + notes);
+        b.setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
+            @Override
+            public void onClick(DialogInterface dialog, int which) {
+                updateManager.startUpdateDownload(info);
+            }
+        });
+        b.setNegativeButton("稍后", null);
+        b.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(DialogInterface dialog) {
+                updateDialogShowing = false;
+            }
+        });
+        b.show();
+    }
+
+    @Override
+    public void onUpToDate(String currentVersionName) {
+        toast("已是最新版本 v" + currentVersionName);
+    }
+
+    @Override
+    public void onCheckFailed() {
+        toast("检查更新失败，请检查网络后重试");
+    }
+
+    // ==================== 网页内直接下载 ====================
+
+    private void directDownload(String url, String mimeHint) {
+        try {
+            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) return;
+            String name = Util.uniqueName(Util.fileNameFromUrl(url, mimeHint, System.currentTimeMillis()), new HashSet<String>());
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.addRequestHeader("User-Agent", ua);
+            if (currentRef != null && !currentRef.isEmpty()) req.addRequestHeader("Referer", currentRef);
+            String ck = CookieManager.getInstance().getCookie(url);
+            if (ck != null && !ck.isEmpty()) req.addRequestHeader("Cookie", ck);
+            req.setTitle(name);
+            req.setDescription("网页抓图");
+            String mime = mimeHint != null && mimeHint.startsWith("image/") ? mimeHint : Util.mimeFromName(name);
+            if (mime != null) req.setMimeType(mime);
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_PICTURES, "WebImageCatcher/" + name);
+            dm.enqueue(req);
+            toast("已开始下载，保存到 相册/Pictures/WebImageCatcher");
+        } catch (Exception e) {
+            toast("下载失败");
+        }
+    }
+
+    private void saveDataDirect(final String dataUrl) {
+        toast("正在保存…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final boolean ok;
+                boolean saved = false;
+                try {
+                    int comma = dataUrl.indexOf(',');
+                    if (comma < 0) throw new Exception("bad data url");
+                    String meta = dataUrl.substring(5, comma);
+                    String mime = meta.split(";")[0].trim();
+                    if (mime.isEmpty()) mime = "image/png";
+                    String ext = Util.extFromMime(mime);
+                    if (ext.isEmpty()) ext = ".png";
+                    String name = "img_" + System.currentTimeMillis() + ext;
+                    byte[] raw = dataUrl.substring(comma + 1).getBytes("UTF-8");
+                    try (InputStream in = new Base64InputStream(new ByteArrayInputStream(raw), Base64.DEFAULT)) {
+                        ImageSaver.saveStream(MainActivity.this, in, name, mime, -1, null);
+                    }
+                    saved = true;
+                } catch (Throwable ignored) {
+                }
+                ok = saved;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast(ok ? "已保存到 相册/Pictures/WebImageCatcher" : "保存失败");
+                    }
+                });
+            }
+        }, "data-save").start();
     }
 
     // ==================== 自动滚动 ====================
@@ -907,7 +1156,7 @@ public class MainActivity extends Activity {
                     }, 650);
                 } else {
                     stopScroll();
-                    toast("已滚动到底部，可以点“抓取本页图片”了");
+                    toast("已滚动到底部，可以点“抓取图片”了");
                 }
             }
         });
@@ -918,286 +1167,15 @@ public class MainActivity extends Activity {
         if (scrollBtn != null) scrollBtn.setText("自动滚动");
     }
 
-    // ==================== 版本检查与自动更新 ====================
-
-    private void readVersion() {
-        try {
-            PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
-            if (Build.VERSION.SDK_INT >= 28) {
-                currentVersionCode = pi.getLongVersionCode();
-            } else {
-                currentVersionCode = pi.versionCode;
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 1) {
+            boolean granted = grantResults != null && grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (!granted) {
+                toast("未授予存储权限，图片无法保存到相册；请授权后点“仅重试失败项”");
             }
-            currentVersionName = pi.versionName == null ? "1.0" : pi.versionName;
-        } catch (Exception ignored) {
-        }
-    }
-
-    private String httpGetString(String urlStr, int timeoutMs) {
-        HttpURLConnection c = null;
-        try {
-            c = (HttpURLConnection) new URL(urlStr).openConnection();
-            c.setConnectTimeout(timeoutMs);
-            c.setReadTimeout(timeoutMs);
-            c.setInstanceFollowRedirects(true);
-            c.setRequestProperty("User-Agent", ua);
-            c.setRequestProperty("Accept", "application/json, text/plain, */*");
-            if (c.getResponseCode() / 100 != 2) return null;
-            try (InputStream in = c.getInputStream(); ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    bo.write(buf, 0, n);
-                    if (bo.size() > 256 * 1024) break;
-                }
-                return new String(bo.toByteArray(), "UTF-8");
-            }
-        } catch (Throwable t) {
-            return null;
-        } finally {
-            if (c != null) c.disconnect();
-        }
-    }
-
-    private UpdateInfo parseUpdate(String body) {
-        if (body == null) return null;
-        try {
-            JSONObject o = new JSONObject(body);
-            UpdateInfo info = new UpdateInfo();
-            info.versionCode = o.optInt("versionCode", 0);
-            info.versionName = o.optString("versionName", "");
-            info.notes = o.optString("notes", "");
-            JSONArray arr = o.optJSONArray("apkUrls");
-            if (arr != null) {
-                for (int i = 0; i < arr.length(); i++) {
-                    String s = arr.optString(i, "");
-                    if (!s.isEmpty()) info.apkUrls.add(s);
-                }
-            }
-            if (info.apkUrls.isEmpty()) {
-                String a = o.optString("apkUrl", "");
-                if (!a.isEmpty()) info.apkUrls.add(a);
-                String b = o.optString("apkUrlFallback", "");
-                if (!b.isEmpty()) info.apkUrls.add(b);
-            }
-            if (info.versionCode > 0 && !info.versionName.isEmpty() && !info.apkUrls.isEmpty()) {
-                return info;
-            }
-        } catch (Exception ignored) {
-        }
-        return null;
-    }
-
-    /**
-     * 同时请求所有更新源并取版本号最高的一份。
-     * 原因：jsDelivr 各节点对 @main 的缓存刷新时间不一致，单线返回的可能是旧清单，
-     * 只取第一条线路会导致新版本发布后迟迟检测不到。
-     */
-    private UpdateInfo fetchLatest() {
-        final int n = UPDATE_URLS.length;
-        final UpdateInfo[] results = new UpdateInfo[n];
-        final CountDownLatch latch = new CountDownLatch(n);
-        final long[] firstHitAt = new long[]{0L};
-        for (int i = 0; i < n; i++) {
-            final int idx = i;
-            final String u = UPDATE_URLS[i];
-            Thread th = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        UpdateInfo info = parseUpdate(httpGetString(u + "?t=" + System.currentTimeMillis(), 7000));
-                        results[idx] = info;
-                        if (info != null) {
-                            synchronized (firstHitAt) {
-                                if (firstHitAt[0] == 0L) firstHitAt[0] = System.currentTimeMillis();
-                            }
-                        }
-                    } catch (Throwable ignored) {
-                    } finally {
-                        latch.countDown();
-                    }
-                }
-            }, "update-fetch-" + i);
-            th.setDaemon(true);
-            th.start();
-        }
-        long start = System.currentTimeMillis();
-        try {
-            while (latch.getCount() > 0 && System.currentTimeMillis() - start < 9000) {
-                if (latch.await(200, TimeUnit.MILLISECONDS)) break;
-                long hit = firstHitAt[0];
-                // 已有线路返回结果后，再给其余线路最多 3 秒收尾，避免被最慢的线路拖住
-                if (hit != 0L && System.currentTimeMillis() - hit > 3000) break;
-            }
-        } catch (InterruptedException ignored) {
-        }
-        UpdateInfo best = null;
-        for (UpdateInfo info : results) {
-            if (info != null && (best == null || info.versionCode > best.versionCode)) best = info;
-        }
-        return best;
-    }
-
-    private void checkForUpdate(final boolean manual) {
-        if (checkingUpdate) return;
-        checkingUpdate = true;
-        if (manual && updateBtn != null) updateBtn.setText("检查中…");
-        Thread t = new Thread(new Runnable() {
-            @Override
-            public void run() {
-                final UpdateInfo info = fetchLatest();
-                mainHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        checkingUpdate = false;
-                        if (updateBtn != null) updateBtn.setText("检查更新");
-                        if (info == null) {
-                            if (manual) toast("检查更新失败，请检查网络后重试");
-                            return;
-                        }
-                        if (info.versionCode > currentVersionCode) {
-                            if (updateBtn != null) updateBtn.setText("有新版 v" + info.versionName);
-                            showUpdateDialog(info);
-                        } else if (manual) {
-                            toast("已是最新版本 v" + currentVersionName);
-                        }
-                    }
-                });
-            }
-        }, "update-check");
-        t.start();
-    }
-
-    private void showUpdateDialog(final UpdateInfo info) {
-        if (isFinishing() || updateDialogShowing) return;
-        updateDialogShowing = true;
-        String notes = info.notes == null ? "" : info.notes.trim();
-        if (notes.isEmpty()) notes = "修复问题并改进体验";
-        AlertDialog.Builder b = new AlertDialog.Builder(this);
-        b.setTitle("发现新版本 v" + info.versionName);
-        b.setMessage("当前版本 v" + currentVersionName + "\n\n更新内容：\n" + notes);
-        b.setPositiveButton("立即更新", new DialogInterface.OnClickListener() {
-            @Override
-            public void onClick(DialogInterface dialog, int which) {
-                startUpdateDownload(info);
-            }
-        });
-        b.setNegativeButton("稍后", null);
-        b.setOnDismissListener(new DialogInterface.OnDismissListener() {
-            @Override
-            public void onDismiss(DialogInterface dialog) {
-                updateDialogShowing = false;
-            }
-        });
-        b.show();
-    }
-
-    private void startUpdateDownload(final UpdateInfo info) {
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm == null) {
-                toast("系统下载服务不可用");
-                return;
-            }
-            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dir != null) {
-                File old = new File(dir, UPDATE_APK_NAME);
-                if (old.exists()) old.delete();
-            }
-            pendingApkUrls = new ArrayList<>(info.apkUrls);
-            pendingApkUrlIndex = 0;
-            enqueueUpdate(pendingApkUrls.get(0));
-        } catch (Exception e) {
-            toast("启动更新失败");
-        }
-    }
-
-    private void enqueueUpdate(String url) {
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm == null) return;
-            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
-            req.addRequestHeader("User-Agent", ua);
-            req.setTitle("网页抓图更新包");
-            req.setDescription("正在下载新版本");
-            req.setMimeType("application/vnd.android.package-archive");
-            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-            req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, UPDATE_APK_NAME);
-            updateDownloadId = dm.enqueue(req);
-            toast("开始下载更新包…");
-            mainHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    pollUpdateDownload();
-                }
-            }, 1000);
-        } catch (Exception e) {
-            toast("开始下载更新失败");
-        }
-    }
-
-    private void pollUpdateDownload() {
-        if (updateDownloadId < 0) return;
-        try {
-            DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
-            if (dm == null) return;
-            DownloadManager.Query q = new DownloadManager.Query();
-            q.setFilterById(updateDownloadId);
-            android.database.Cursor c = dm.query(q);
-            if (c == null) return;
-            try {
-                if (c.moveToFirst()) {
-                    int statusIdx = c.getColumnIndex(DownloadManager.COLUMN_STATUS);
-                    int status = statusIdx >= 0 ? c.getInt(statusIdx) : -1;
-                    if (status == DownloadManager.STATUS_SUCCESSFUL) {
-                        File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                        File apk = dir == null ? null : new File(dir, UPDATE_APK_NAME);
-                        if (apk != null && apk.exists() && apk.length() > 0) {
-                            installApk(apk);
-                        } else {
-                            toast("更新包下载异常");
-                        }
-                        return;
-                    } else if (status == DownloadManager.STATUS_FAILED) {
-                        if (pendingApkUrlIndex + 1 < pendingApkUrls.size()) {
-                            pendingApkUrlIndex++;
-                            enqueueUpdate(pendingApkUrls.get(pendingApkUrlIndex));
-                            return;
-                        }
-                        toast("更新包下载失败，请稍后重试");
-                        return;
-                    }
-                }
-            } finally {
-                c.close();
-            }
-            mainHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    pollUpdateDownload();
-                }
-            }, 800);
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void installApk(File apk) {
-        try {
-            if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
-                pendingApk = apk;
-                toast("请允许“网页抓图”安装应用，返回后会自动继续");
-                Intent it = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()));
-                startActivity(it);
-                return;
-            }
-            pendingApk = null;
-            Uri uri = Uri.parse("content://com.doubao.imagegrab.files/" + apk.getName());
-            Intent install = new Intent(Intent.ACTION_VIEW);
-            install.setDataAndType(uri, "application/vnd.android.package-archive");
-            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(install);
-        } catch (Exception e) {
-            toast("无法启动安装界面，更新包位于：" + apk.getAbsolutePath());
         }
     }
 
@@ -1207,6 +1185,10 @@ public class MainActivity extends Activity {
     public void onBackPressed() {
         if (pickerPanel.getVisibility() == View.VISIBLE) {
             pickerPanel.setVisibility(View.GONE);
+            return;
+        }
+        if (dlPanel.getVisibility() == View.VISIBLE) {
+            dlPanel.setVisibility(View.GONE);
             return;
         }
         if (webView.canGoBack()) {
@@ -1220,20 +1202,14 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
-        // 用户从“允许安装未知应用”设置页返回后，自动继续安装
-        if (pendingApk != null) {
-            boolean canInstall = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();
-            if (canInstall) {
-                File f = pendingApk;
-                pendingApk = null;
-                installApk(f);
-            }
-        }
+        if (updateManager != null) updateManager.resumePendingInstall();
+        if (controller != null) controller.attach();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        if (controller != null) controller.detach();
         if (webView != null) webView.onPause();
         CookieManager.getInstance().flush();
     }
@@ -1241,9 +1217,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         stopScroll();
-        pool.shutdownNow();
+        if (scanner != null) scanner.cancel();
+        if (thumbs != null) thumbs.shutdown();
+        if (controller != null) controller.shutdown();
         if (webView != null) {
-            webView.removeJavascriptInterface("AndroidBridge");
             webView.destroy();
         }
         super.onDestroy();

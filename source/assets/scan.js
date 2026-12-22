@@ -1,4 +1,14 @@
 (function () {
+  // 不再通过常驻的 JS 原生接口回传结果，避免向任意网页暴露原生对象。
+  // 原生层先设置 window.__WIG_KEY = "本次扫描的随机键"，再注入本脚本；
+  // 脚本把 JSON 字符串写到 window[键] 里，由原生层主动轮询读取。
+  var KEY = window.__WIG_KEY;
+  if (!KEY) return;
+
+  function report(payload) {
+    try { window[KEY] = JSON.stringify(payload); } catch (e) {}
+  }
+
   try {
     var seen = {};
     var out = [];
@@ -61,47 +71,77 @@
       });
     } catch (e) {}
 
-    // 5. blob: 图片转成 dataURL，否则外部下载器拿不到；处理完统一回调原生层
-    var finalList = [];
-    var idx = 0;
-    function finish() {
-      AndroidBridge.onImages(JSON.stringify({
-        ref: location.href,
-        title: document.title || "",
-        imgs: finalList
-      }));
+    // 5. blob: 图片转成 dataURL，否则外部下载器拿不到；单张超时 8 秒自动跳过，不阻塞整批
+    var tasks = [];
+    for (var q = 0; q < out.length; q++) {
+      var it = out[q];
+      if (/^blob:/i.test(it.u)) tasks.push(it);
+      else if (/^data:image/i.test(it.u)) tasks.push(it);
     }
-    function next() {
-      if (idx >= out.length) { finish(); return; }
-      var it = out[idx++];
-      if (/^blob:/i.test(it.u)) {
+    var results = new Array(tasks.length);
+    var pending = tasks.length;
+    if (pending === 0) {
+      report({ ref: location.href, title: document.title || "", imgs: out });
+      return;
+    }
+
+    function done() {
+      pending--;
+      if (pending > 0) return;
+      var finalList = [];
+      // 先放普通条目，再放 blob/data 处理后的条目，保证全部都在且顺序稳定
+      var isSpecial = {};
+      for (var t = 0; t < tasks.length; t++) isSpecial[tasks[t].u] = 1;
+      for (var b = 0; b < out.length; b++) {
+        if (!isSpecial[out[b].u]) finalList.push(out[b]);
+      }
+      for (var c = 0; c < tasks.length; c++) {
+        if (results[c]) finalList.push(results[c]);
+      }
+      report({ ref: location.href, title: document.title || "", imgs: finalList });
+    }
+
+    tasks.forEach(function (it, index) {
+      if (/^data:image/i.test(it.u)) {
+        results[index] = it;
+        done();
+        return;
+      }
+      var settled = false;
+      function finish(v) {
+        if (settled) return;
+        settled = true;
+        results[index] = v;
+        done();
+      }
+      var timer = setTimeout(function () { finish(null); }, 8000);
+      try {
         fetch(it.u)
           .then(function (r) { return r.blob(); })
           .then(function (b) {
-            return new Promise(function (res) {
+            return new Promise(function (res, rej) {
               var fr = new FileReader();
               fr.onload = function () { res(fr.result); };
-              fr.onerror = function () { res(null); };
+              fr.onerror = function () { rej(new Error("read error")); };
               fr.readAsDataURL(b);
             });
           })
           .then(function (d) {
-            if (d && d.indexOf("data:image") === 0) { it.u = d; finalList.push(it); }
-            next();
+            clearTimeout(timer);
+            if (d && d.indexOf("data:image") === 0) {
+              it.u = d;
+              finish(it);
+            } else {
+              finish(null);
+            }
           })
-          .catch(function () { next(); });
-      } else if (/^data:image/i.test(it.u)) {
-        finalList.push(it);
-        next();
-      } else {
-        finalList.push(it);
-        next();
+          .catch(function () { clearTimeout(timer); finish(null); });
+      } catch (e) {
+        clearTimeout(timer);
+        finish(null);
       }
-    }
-    next();
+    });
   } catch (err) {
-    try {
-      AndroidBridge.onImages(JSON.stringify({ ref: location.href, error: String(err), imgs: [] }));
-    } catch (e) {}
+    report({ ref: location.href, title: document.title || "", error: String(err), imgs: [] });
   }
 })();
