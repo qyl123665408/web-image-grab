@@ -79,6 +79,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.UUID;
 
 /**
  * 主界面（v1.6.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板。
@@ -93,6 +94,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int REQ_ZIP = 1001;
     private static final int REQ_ARCHIVE_SAVE = 1002;
+    private static final int REQ_MANCANG_IMPORT = 1003;
+    private static final String STATE_MANCANG_REQ = "mancang.pending.requestId";
+    private static final String STATE_MANCANG_NAME = "mancang.pending.archiveName";
     private static final String SEL_PREFS = "wig_selection";
 
     private WebView webView;
@@ -192,6 +196,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private TextView archiveEmptyTv;
     private ArchiveAdapter archiveAdapter;
     private File pendingArchiveSaveFile;
+    private String pendingMancangRequestId;
+    private String pendingMancangArchiveName;
 
     private final SelectionManager selection = new SelectionManager();
     private List<ImageItem> viewItems = new ArrayList<>();
@@ -237,6 +243,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            pendingMancangRequestId = savedInstanceState.getString(STATE_MANCANG_REQ);
+            pendingMancangArchiveName = savedInstanceState.getString(STATE_MANCANG_NAME);
+        }
         getWindow().setStatusBarColor(Color.parseColor("#111111"));
         getWindow().setNavigationBarColor(Color.parseColor("#111111"));
 
@@ -1109,11 +1119,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         container.addView(dlPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
-    // ==================== 软件内压缩包面板（v1.5.0） ====================
+    // ==================== 软件内压缩包面板（v1.5.0；v1.7.0 增加导入漫藏） ====================
 
     private static class ArchiveHolder {
         TextView title;
         TextView meta;
+        Button mancangBtn;
         Button saveBtn;
     }
 
@@ -1148,7 +1159,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         addHeaderBtn(header, closeBtn);
         archivePanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        TextView hint = mkLabel("ZIP 默认只保存在软件内，不占相册；点条目可分享、删除或另存到相册/系统。", 0xFF8E8E93, 11);
+        TextView hint = mkLabel("ZIP 默认只保存在软件内，不占相册；点条目或「导入漫藏」可送入漫藏，也可分享、删除或另存到相册/系统。", 0xFF8E8E93, 11);
         hint.setPadding(dp(12), dp(6), dp(12), dp(6));
         hint.setBackgroundColor(0xFF18181A);
         archivePanel.addView(hint, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -1222,13 +1233,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         new AlertDialog.Builder(this)
                 .setTitle(f.getName())
-                .setItems(new String[]{"保存到相册/系统…", "分享给其他应用", "删除软件内压缩包"},
+                .setItems(new String[]{"导入漫藏", "保存到相册/系统…", "分享给其他应用", "删除软件内压缩包"},
                         new DialogInterface.OnClickListener() {
                             @Override
                             public void onClick(DialogInterface dialog, int which) {
-                                if (which == 0) saveArchiveToSystem(b);
-                                else if (which == 1) shareArchive(b);
-                                else if (which == 2) confirmDeleteArchive(b);
+                                if (which == 0) sendArchiveToMancang(b);
+                                else if (which == 1) saveArchiveToSystem(b);
+                                else if (which == 2) shareArchive(b);
+                                else if (which == 3) confirmDeleteArchive(b);
                             }
                         })
                 .setNegativeButton("取消", null)
@@ -1309,12 +1321,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             reloadArchives();
             return;
         }
-        Uri uri = new Uri.Builder()
-                .scheme("content")
-                .authority("com.doubao.imagegrab.files")
-                .appendPath("exports")
-                .appendPath(f.getName())
-                .build();
+        Uri uri = archiveExportUri(f.getName());
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("application/zip");
         send.putExtra(Intent.EXTRA_STREAM, uri);
@@ -1327,6 +1334,104 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             toast("没有可用于接收压缩包的应用");
         } catch (Throwable e) {
             toast("分享失败");
+        }
+    }
+
+    private Uri archiveExportUri(String fileName) {
+        return new Uri.Builder()
+                .scheme("content")
+                .authority("com.doubao.imagegrab.files")
+                .appendPath("exports")
+                .appendPath(fileName)
+                .build();
+    }
+
+    /**
+     * 调用漫藏 V1（显式 Intent + ClipData + 临时读授权）把软件内单话 ZIP 送入漫藏。
+     * 规范：Intent.data / Intent.type 必须为空；不使用 FLAG_ACTIVITY_NEW_TASK；等待 Activity Result 回执。
+     */
+    private void sendArchiveToMancang(DownloadStore.Batch b) {
+        if (pendingMancangRequestId != null) {
+            toast("正在等待漫藏返回上一次导入结果");
+            return;
+        }
+        File f = ZipExportController.localFile(this, b.destUri);
+        if (f == null || !f.isFile() || f.length() <= 0) {
+            toast("压缩包已不存在");
+            reloadArchives();
+            return;
+        }
+        Uri uri = archiveExportUri(f.getName());
+        String requestId = UUID.randomUUID().toString();
+        String chapter = chapterTitleFromZip(f.getName());
+        try {
+            Intent request = MancangV1.request(MancangV1.PACKAGE, uri, requestId, null, chapter);
+            pendingMancangRequestId = requestId;
+            pendingMancangArchiveName = f.getName();
+            try {
+                startActivityForResult(request, REQ_MANCANG_IMPORT);
+            } catch (ActivityNotFoundException productionMissing) {
+                // 仅安装漫藏调试版时按文档切换到 com.mancang.shelf.debug（其余类名、Action、字段不变）。
+                Intent debugRequest = MancangV1.request(MancangV1.DEBUG_PACKAGE, uri, requestId, null, chapter);
+                startActivityForResult(debugRequest, REQ_MANCANG_IMPORT);
+            }
+        } catch (ActivityNotFoundException e) {
+            pendingMancangRequestId = null;
+            pendingMancangArchiveName = null;
+            toast("未找到漫藏 3.0 导入入口，请安装或升级漫藏");
+        } catch (SecurityException e) {
+            pendingMancangRequestId = null;
+            pendingMancangArchiveName = null;
+            toast("无法授权漫藏读取压缩包，请重试");
+        } catch (IllegalArgumentException e) {
+            pendingMancangRequestId = null;
+            pendingMancangArchiveName = null;
+            toast("压缩包地址无效，无法导入漫藏");
+        } catch (Throwable e) {
+            pendingMancangRequestId = null;
+            pendingMancangArchiveName = null;
+            toast("无法打开漫藏：" + e.getClass().getSimpleName());
+        }
+    }
+
+    private static String chapterTitleFromZip(String fileName) {
+        if (fileName == null) return null;
+        String s = fileName.trim();
+        String lower = s.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".zip")) s = s.substring(0, s.length() - 4).trim();
+        else if (lower.endsWith(".cbz")) s = s.substring(0, s.length() - 4).trim();
+        return s.isEmpty() ? null : s;
+    }
+
+    private void handleMancangImportResult(int resultCode, Intent data) {
+        String expectedId = pendingMancangRequestId;
+        String archiveName = pendingMancangArchiveName;
+        pendingMancangRequestId = null;
+        pendingMancangArchiveName = null;
+        MancangV1.Reply reply = MancangV1.readReply(resultCode, data, expectedId);
+        if (reply == null) {
+            toast("漫藏导入结果未确认，请在漫藏中核对" + (archiveName == null ? "" : "：" + archiveName));
+            return;
+        }
+        String status = reply.status;
+        if ("imported".equals(status)) {
+            toast("已导入漫藏 " + reply.imageCount + " 张图片");
+        } else if ("cancelled".equals(status)) {
+            toast("已取消导入漫藏");
+        } else if ("duplicate".equals(status)) {
+            toast("漫藏中已有相同内容，未新增章节");
+        } else if ("invalid_input".equals(status)) {
+            toast("漫藏无法接收该文件：仅支持单话 ZIP / CBZ");
+        } else if ("permission_denied".equals(status)) {
+            toast("漫藏没有读取压缩包的权限，请重新导入");
+        } else if ("insufficient_space".equals(status)) {
+            toast("设备存储空间不足，请清理空间后在漫藏重试");
+        } else if ("busy".equals(status)) {
+            toast("漫藏正在处理上一次导入，请稍后再试");
+        } else if ("failed".equals(status)) {
+            toast("漫藏导入失败，请检查压缩包内容");
+        } else {
+            toast("漫藏导入结果未确认，请在漫藏中核对");
         }
     }
 
@@ -1410,6 +1515,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 mlp.topMargin = dp(2);
                 col.addView(meta, mlp);
 
+                Button mancangBtn = mkBtn("导入漫藏");
+                mancangBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                mancangBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+                mancangBtn.setFocusable(false);
+                LinearLayout.LayoutParams mclp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                mclp.leftMargin = dp(8);
+                row.addView(mancangBtn, mclp);
+
                 Button saveBtn = mkBtn("存相册");
                 saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
                 saveBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
@@ -1421,6 +1534,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 h = new ArchiveHolder();
                 h.title = title;
                 h.meta = meta;
+                h.mancangBtn = mancangBtn;
                 h.saveBtn = saveBtn;
                 row.setTag(h);
                 convertView = row;
@@ -1438,6 +1552,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             boolean exists = f != null && f.isFile();
             h.saveBtn.setEnabled(exists);
             h.saveBtn.setAlpha(exists ? 1f : 0.4f);
+            h.mancangBtn.setEnabled(exists);
+            h.mancangBtn.setAlpha(exists ? 1f : 0.4f);
+            h.mancangBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    sendArchiveToMancang(b);
+                }
+            });
             h.saveBtn.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
@@ -3680,8 +3802,21 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (pendingMancangRequestId != null) {
+            outState.putString(STATE_MANCANG_REQ, pendingMancangRequestId);
+            outState.putString(STATE_MANCANG_NAME, pendingMancangArchiveName);
+        }
+    }
+
+    @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_MANCANG_IMPORT) {
+            handleMancangImportResult(resultCode, data);
+            return;
+        }
         if (requestCode == REQ_ARCHIVE_SAVE) {
             handleArchiveSaveResult(resultCode, data);
             return;

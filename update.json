@@ -1,14 +1,14 @@
 {
-  "versionCode": 10,
-  "versionName": "1.6.0",
+  "versionCode": 11,
+  "versionName": "1.7.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.6.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.7.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
-  "apkSha256": "3aeb3fc75973237cdca98fef50dc2c30a28f2f33b17c42fc47e407b942e95fa9",
-  "notes": "v1.6.0 新增首尾连选与按宽度分组全选：\n1. 抓图结果工具区新增「首尾连选」「按宽度」两个文字按钮，窄屏自动换行；筛选内手输区间入口标为「输入起止序号」\n2. 首尾连选：点选首张与末张即可跨屏选中整个区间，支持反向点选、起点描边标记、取消/返回键退出；新增为 0 时提示「本段已全部选中」且不占撤销，一次连选只记一步撤销\n3. 按宽度分组：按原图文件实际像素宽度精确分组（1079/1080/1920 分开，同宽不同高度同组），宽度未知单独置底可重试；后台最多 2 个尺寸任务补齐未滚动图片，面板显示识别进度，识别中批量按钮暂不可点\n4. 宽度分组面板支持查看、组内全选/取消本组、重试识别，操作立即生效且可撤销；组内视图固定该组列表并提供「返回分组 / 全选本组或取消本组 / 首尾连选」，宽度未知组仅支持逐张勾选\n5. 全局已选数与保存顺序保持一致：网页 / 自定义顺序按完整列表编号，点选顺序保留既有编号并将新增图片按从前到后追加；不新增权限，原有保存相册与打包 ZIP 流程不变"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
+  "apkSha256": "6d5288ac6128d0ee64027d592a252b7350f42364c6b73eae1bb2ce3fb2242377",
+  "notes": "v1.7.0 新增「导入漫藏」对接（漫藏 V1 单话导入接口）：\n1. 软件内「压缩包」面板每行新增「导入漫藏」按钮，条目菜单也提供「导入漫藏」入口\n2. 按漫藏 V1 协议通过显式 Intent + ClipData + 临时读权限把单话 ZIP 送入漫藏；不设置 Intent.data / Intent.type，不新增任何权限\n3. 自动把压缩包名（去掉 .zip / .cbz）作为建议话名，其余由用户在漫藏确认页选择新建漫画或插入已有漫画\n4. 完整处理漫藏回执：成功显示实际导入张数，取消、内容重复、格式不符、权限不足、空间不足、漫藏忙碌、失败与结果未确认均有明确提示\n5. 兼容正式版 com.mancang.shelf 与调试版 com.mancang.shelf.debug，原有相册保存、ZIP 导出、分享与软件内压缩包管理不变"
 }
