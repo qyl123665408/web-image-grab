@@ -36,6 +36,11 @@
 3. 点底部「抓取图片」→ 网格里点图片切换选中 → 点「下载 (N)」。
 4. 到相册的 `WebImageCatcher` 相册查看下载结果。
 
+## 文档
+
+- [docs/软件功能说明.md](docs/软件功能说明.md)：面向使用者的完整功能说明（界面、抓图、下载、自动更新、权限、已知限制、版本历史）
+- [docs/代码说明.md](docs/代码说明.md)：面向开发者的代码结构与实现说明（构建流程、MainActivity 各模块、scan.js、更新机制、发版清单、扩展指南）
+
 ## 仓库结构
 
 ```
@@ -44,6 +49,9 @@ apk/
   WebImageGrab-v1.1.2.apk      多线路并发检查
   WebImageGrab-v1.1.1.apk      自动更新首版
   WebImageGrab-v1.0.apk        首个版本
+docs/
+  软件功能说明.md              面向使用者的功能文档
+  代码说明.md                  面向开发者的代码文档
 update.json                   应用内更新清单（App 启动时读取）
 README.md
 LICENSE                       MIT
@@ -60,7 +68,7 @@ keystore/
 
 ## 发版 / 自动更新流程
 
-App 只认 `update.json`，发新版按这 4 步：
+App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代码说明.md](docs/代码说明.md) 第 7 节）：
 
 1. 改 `source/AndroidManifest.xml` 里的 `versionCode`（+1）和 `versionName`。
 2. 跑 `source/build.ps1`，把 `out/WebImageGrab.apk` 复制为 `apk/WebImageGrab-v<新版本>.apk`。
@@ -80,7 +88,8 @@ App 只认 `update.json`，发新版按这 4 步：
 }
 ```
 
-4. `git add / commit / push`。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
+4. `git add / commit / push`。
+5. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.2`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.2.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
 
 说明：
 
