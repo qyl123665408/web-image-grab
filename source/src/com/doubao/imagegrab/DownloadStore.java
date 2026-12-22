@@ -398,6 +398,34 @@ public class DownloadStore extends SQLiteOpenHelper {
         return list;
     }
 
+    /** 是否已有批次使用过该目标地址（用于软件内压缩包文件重名避让）。 */
+    public synchronized boolean hasDestUri(String destUri) {
+        if (destUri == null || destUri.isEmpty()) return false;
+        try (Cursor c = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM batches WHERE dest_uri=? LIMIT 1", new String[]{destUri})) {
+            return c.moveToFirst();
+        }
+    }
+
+    /** 已完成且保存在软件内部的 ZIP 批次（dest_uri 以 local: 开头），按时间倒序。 */
+    public synchronized List<Batch> getLocalArchiveBatches(int limit) {
+        List<Batch> list = new ArrayList<>();
+        try (Cursor c = getReadableDatabase().rawQuery(
+                BATCH_SELECT + "WHERE b.type=? AND b.state=? AND b.dest_uri LIKE 'local:%' ORDER BY b.id DESC LIMIT "
+                        + (limit > 0 ? limit : 200),
+                new String[]{String.valueOf(TYPE_ZIP), String.valueOf(ZS_DONE)})) {
+            while (c.moveToNext()) list.add(readBatch(c));
+        }
+        return list;
+    }
+
+    /** 软件内压缩包被用户删除后，清空对应批次的本地目标地址（历史批次仍保留）。 */
+    public synchronized void clearDestUri(long batchId) {
+        ContentValues cv = new ContentValues();
+        cv.put("dest_uri", "");
+        getWritableDatabase().update("batches", cv, "id=?", new String[]{String.valueOf(batchId)});
+    }
+
     public synchronized Set<String> getBatchNames(long batchId) {
         Set<String> set = new HashSet<>();
         try (Cursor c = getReadableDatabase().rawQuery("SELECT name FROM tasks WHERE batch_id=?", new String[]{String.valueOf(batchId)})) {

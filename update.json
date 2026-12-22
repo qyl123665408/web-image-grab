@@ -1,14 +1,14 @@
 {
-  "versionCode": 8,
-  "versionName": "1.4.0",
+  "versionCode": 9,
+  "versionName": "1.5.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.4.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.5.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
-  "apkSha256": "118f4d5ac2abe53e32cc97db4f1d2321f7eda5be38fcd5e541dc33f45e03fba9",
-  "notes": "v1.4.0 内置浏览器新增浏览记录与书签收藏：\n1. 地址栏下方新增工具栏：☆ 收藏本页 / 书签 / 浏览记录\n2. 打开 http/https 网页自动记录浏览历史：同一网址去重、累加访问次数并更新最近访问时间，最多保留最近 1000 条\n3. 一键收藏或取消收藏当前网页（已收藏显示金色 ★ 已收藏），网页标题异步加载后自动同步\n4. 「书签」「浏览记录」面板：点击条目直接重新打开、单条删除、清空全部（二次确认），按返回键或关闭收起\n5. 书签与浏览记录保存在应用私有 SQLite（browser.db），不新增权限、不上传；覆盖升级不影响已有下载历史与图片选择"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
+  "apkSha256": "441d661d6c4cd915658b36bdde5d812f2b165b5c6ff7b164dff5960d54ee6287",
+  "notes": "v1.5.0 ZIP 压缩包默认存到软件内，可随时另存相册或分享：\n1. 打包 ZIP 默认存到软件内（推荐），不写入相册、不新增权限；命名弹窗仍可选「直接保存到相册/系统…」走系统文件选择器\n2. 底部新增「压缩包」面板：查看软件内 ZIP 的文件名、图片数、大小、时间；支持存到相册/系统、分享给其他应用、删除软件内副本（二次确认），无压缩包时显示空状态\n3. 软件内同名 ZIP 自动追加 _2、_3，不覆盖旧包；先写 .part 再改名，取消或失败自动清理\n4. 「分享给其他应用」带文件名与大小，预留只读共享地址 content://com.doubao.imagegrab.files/exports/<文件名>，为后续图片/ZIP 外部软件接口打基础"
 }

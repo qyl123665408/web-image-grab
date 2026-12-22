@@ -4,12 +4,15 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Color;
@@ -22,6 +25,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -57,12 +61,16 @@ import android.widget.LinearLayout;
 import android.widget.ListView;
 import android.widget.PopupMenu;
 import android.widget.ProgressBar;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -73,9 +81,9 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 主界面（v1.4.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/排序面板 + 下载任务面板。
+ * 主界面（v1.5.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/排序面板 + 下载任务面板 + 软件内压缩包面板。
  * 模块：ImageScanner / ThumbnailLoader / SelectionManager / FileNameGenerator /
- * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 导出）/
+ * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
  * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
@@ -84,6 +92,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final int REQ_ZIP = 1001;
+    private static final int REQ_ARCHIVE_SAVE = 1002;
     private static final String SEL_PREFS = "wig_selection";
 
     private WebView webView;
@@ -140,6 +149,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private Button bookmarkToggleBtn;
     private Button browserBookmarksBtn;
     private Button browserHistoryBtn;
+
+    // 软件内压缩包面板（v1.5.0）
+    private LinearLayout archivePanel;
+    private TextView archiveTitleTv;
+    private ListView archiveList;
+    private TextView archiveEmptyTv;
+    private ArchiveAdapter archiveAdapter;
+    private File pendingArchiveSaveFile;
 
     private final SelectionManager selection = new SelectionManager();
     private List<ImageItem> viewItems = new ArrayList<>();
@@ -395,10 +412,11 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         buildDownloadPanel(container);
         buildPickerPanel(container);
         buildBrowserPanels(container);
+        buildArchivePanel(container);
 
         root.addView(container, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
-        // ---------- 底部操作栏：抓取图片 / 自动滚动 / 下载任务 / 检查更新 ----------
+        // ---------- 底部操作栏：抓取图片 / 自动滚动 / 下载任务 / 压缩包 / 检查更新 ----------
         LinearLayout bottom = new LinearLayout(this);
         bottom.setOrientation(LinearLayout.HORIZONTAL);
         bottom.setBackgroundColor(Color.parseColor("#1C1C1E"));
@@ -411,7 +429,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 sniff();
             }
         });
-        bottom.addView(sniffBtn, bottomLp(0));
+        bottom.addView(sniffBtn, bottomLp(dp(4)));
 
         Button scrollBtn = mkBottomBtn("自动滚动");
         scrollBtn.setOnClickListener(new View.OnClickListener() {
@@ -420,7 +438,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 toggleScroll();
             }
         });
-        bottom.addView(scrollBtn, bottomLp(dp(5)));
+        bottom.addView(scrollBtn, bottomLp(dp(4)));
 
         Button downloadTaskBtn = mkBottomBtn("下载任务");
         downloadTaskBtn.setOnClickListener(new View.OnClickListener() {
@@ -429,7 +447,16 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 showDownloadPanel();
             }
         });
-        bottom.addView(downloadTaskBtn, bottomLp(dp(5)));
+        bottom.addView(downloadTaskBtn, bottomLp(dp(4)));
+
+        Button archiveBtn = mkBottomBtn("压缩包");
+        archiveBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showArchivePanel();
+            }
+        });
+        bottom.addView(archiveBtn, bottomLp(dp(4)));
 
         Button updateBtn = mkBottomBtn("检查更新");
         updateBtn.setOnClickListener(new View.OnClickListener() {
@@ -637,7 +664,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         });
         footer.addView(saveAlbumBtn, bottomLp(dp(4)));
 
-        saveZipBtn = mkFooterBtn("导出 ZIP");
+        saveZipBtn = mkFooterBtn("打包 ZIP");
         saveZipBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -812,6 +839,351 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         container.addView(dlPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
+    // ==================== 软件内压缩包面板（v1.5.0） ====================
+
+    private static class ArchiveHolder {
+        TextView title;
+        TextView meta;
+        Button saveBtn;
+    }
+
+    private void buildArchivePanel(FrameLayout container) {
+        archivePanel = new LinearLayout(this);
+        archivePanel.setOrientation(LinearLayout.VERTICAL);
+        archivePanel.setBackgroundColor(0xF2151517);
+        archivePanel.setVisibility(View.GONE);
+        archivePanel.setClickable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        archiveTitleTv = new TextView(this);
+        archiveTitleTv.setText("我的压缩包");
+        archiveTitleTv.setTextColor(Color.WHITE);
+        archiveTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        archiveTitleTv.getPaint().setFakeBoldText(true);
+        header.addView(archiveTitleTv, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        Button closeBtn = mkBtn("关闭");
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                archivePanel.setVisibility(View.GONE);
+            }
+        });
+        addHeaderBtn(header, closeBtn);
+        archivePanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        TextView hint = mkLabel("ZIP 默认只保存在软件内，不占相册；点条目可分享、删除或另存到相册/系统。", 0xFF8E8E93, 11);
+        hint.setPadding(dp(12), dp(6), dp(12), dp(6));
+        hint.setBackgroundColor(0xFF18181A);
+        archivePanel.addView(hint, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        FrameLayout listWrap = new FrameLayout(this);
+        archiveList = new ListView(this);
+        archiveList.setDivider(null);
+        archiveList.setDividerHeight(0);
+        archiveList.setBackgroundColor(0xFF151517);
+        archiveList.setVerticalScrollBarEnabled(false);
+        archiveList.setClipToPadding(false);
+        archiveList.setPadding(dp(4), dp(4), dp(4), dp(4));
+        archiveAdapter = new ArchiveAdapter();
+        archiveList.setAdapter(archiveAdapter);
+        listWrap.addView(archiveList, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        archiveEmptyTv = new TextView(this);
+        archiveEmptyTv.setTextColor(0xFF8E8E93);
+        archiveEmptyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        archiveEmptyTv.setGravity(Gravity.CENTER);
+        archiveEmptyTv.setPadding(dp(24), dp(24), dp(24), dp(24));
+        archiveEmptyTv.setText("还没有软件内压缩包\n抓图后勾选图片，点下方“打包 ZIP”即可保存到软件内");
+        listWrap.addView(archiveEmptyTv, new FrameLayout.LayoutParams(MATCH, MATCH));
+        archiveList.setEmptyView(archiveEmptyTv);
+        archivePanel.addView(listWrap, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        container.addView(archivePanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
+
+    private void hideArchivePanel() {
+        if (archivePanel != null) archivePanel.setVisibility(View.GONE);
+    }
+
+    private void showArchivePanel() {
+        hideKeyboard();
+        pickerPanel.setVisibility(View.GONE);
+        dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
+        archivePanel.setVisibility(View.VISIBLE);
+        reloadArchives();
+    }
+
+    private void reloadArchives() {
+        if (controller == null || archiveAdapter == null) return;
+        controller.requestLocalArchives(new DownloadController.ArchiveCallback() {
+            @Override
+            public void onArchives(List<DownloadStore.Batch> batches) {
+                if (isFinishing() || archiveAdapter == null) return;
+                List<DownloadStore.Batch> out = new ArrayList<>();
+                if (batches != null) {
+                    for (DownloadStore.Batch b : batches) {
+                        File f = ZipExportController.localFile(MainActivity.this, b.destUri);
+                        if (f != null && f.isFile() && f.length() > 0) out.add(b);
+                    }
+                }
+                archiveAdapter.setData(out);
+                if (archiveTitleTv != null) archiveTitleTv.setText("我的压缩包（" + out.size() + "）");
+                if (archiveList != null && out.size() > 0 && archiveList.getSelectedItemPosition() < 0) {
+                    archiveList.setSelection(0);
+                }
+            }
+        });
+    }
+
+    private void showArchiveActions(final DownloadStore.Batch b) {
+        final File f = ZipExportController.localFile(this, b.destUri);
+        if (f == null || !f.isFile()) {
+            toast("压缩包已不存在");
+            reloadArchives();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(f.getName())
+                .setItems(new String[]{"保存到相册/系统…", "分享给其他应用", "删除软件内压缩包"},
+                        new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                if (which == 0) saveArchiveToSystem(b);
+                                else if (which == 1) shareArchive(b);
+                                else if (which == 2) confirmDeleteArchive(b);
+                            }
+                        })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void saveArchiveToSystem(DownloadStore.Batch b) {
+        File f = ZipExportController.localFile(this, b.destUri);
+        if (f == null || !f.isFile()) {
+            toast("压缩包已不存在");
+            reloadArchives();
+            return;
+        }
+        pendingArchiveSaveFile = f;
+        try {
+            Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.setType("application/zip");
+            i.putExtra(Intent.EXTRA_TITLE, f.getName());
+            startActivityForResult(i, REQ_ARCHIVE_SAVE);
+        } catch (Throwable e) {
+            pendingArchiveSaveFile = null;
+            toast("无法打开系统文件选择器：" + e.getClass().getSimpleName());
+        }
+    }
+
+    private void handleArchiveSaveResult(int resultCode, Intent data) {
+        final File src = pendingArchiveSaveFile;
+        pendingArchiveSaveFile = null;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            toast("已取消保存");
+            return;
+        }
+        if (src == null || !src.isFile()) {
+            toast("压缩包已不存在");
+            reloadArchives();
+            return;
+        }
+        final Uri dst = data.getData();
+        toast("正在保存压缩包…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                boolean ok = false;
+                try (InputStream in = new FileInputStream(src);
+                     OutputStream out = getContentResolver().openOutputStream(dst, "w")) {
+                    if (out == null) throw new Exception("无法打开目标位置");
+                    byte[] buf = new byte[32768];
+                    int n;
+                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                    out.flush();
+                    ok = true;
+                } catch (Throwable t) {
+                    try {
+                        DocumentsContract.deleteDocument(getContentResolver(), dst);
+                    } catch (Throwable ignored) {
+                        try {
+                            getContentResolver().delete(dst, null, null);
+                        } catch (Throwable ignored2) {
+                        }
+                    }
+                }
+                final boolean result = ok;
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        toast(result ? "已保存压缩包到所选位置" : "保存压缩包失败");
+                    }
+                });
+            }
+        }, "archive-copy").start();
+    }
+
+    private void shareArchive(DownloadStore.Batch b) {
+        File f = ZipExportController.localFile(this, b.destUri);
+        if (f == null || !f.isFile()) {
+            toast("压缩包已不存在");
+            reloadArchives();
+            return;
+        }
+        Uri uri = new Uri.Builder()
+                .scheme("content")
+                .authority("com.doubao.imagegrab.files")
+                .appendPath("exports")
+                .appendPath(f.getName())
+                .build();
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("application/zip");
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.putExtra(Intent.EXTRA_SUBJECT, f.getName());
+        send.setClipData(ClipData.newRawUri(f.getName(), uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(Intent.createChooser(send, "分享压缩包"));
+        } catch (ActivityNotFoundException e) {
+            toast("没有可用于接收压缩包的应用");
+        } catch (Throwable e) {
+            toast("分享失败");
+        }
+    }
+
+    private void confirmDeleteArchive(final DownloadStore.Batch b) {
+        final File f = ZipExportController.localFile(this, b.destUri);
+        if (f == null || !f.isFile()) {
+            toast("压缩包已不存在");
+            reloadArchives();
+            return;
+        }
+        final String name = f.getName();
+        final long size = f.length();
+        new AlertDialog.Builder(this)
+                .setTitle("删除软件内压缩包？")
+                .setMessage("将删除 " + name + "（" + Util.humanSize(size) + "）。\n不会影响你已另外保存到相册/系统的文件。")
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (controller == null) return;
+                        controller.deleteLocalArchive(b.id, new Runnable() {
+                            @Override
+                            public void run() {
+                                toast("已删除软件内压缩包");
+                                reloadArchives();
+                            }
+                        });
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private class ArchiveAdapter extends BaseAdapter {
+        private List<DownloadStore.Batch> data = new ArrayList<>();
+
+        void setData(List<DownloadStore.Batch> list) {
+            data = list == null ? new ArrayList<DownloadStore.Batch>() : list;
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getCount() {
+            return data.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return data.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return data.get(position).id;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            ArchiveHolder h;
+            if (convertView == null) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(9), dp(8), dp(9));
+
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                row.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+                TextView title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                col.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                TextView meta = new TextView(MainActivity.this);
+                meta.setTextColor(0xFF9A9AA0);
+                meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                meta.setSingleLine(true);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+                mlp.topMargin = dp(2);
+                col.addView(meta, mlp);
+
+                Button saveBtn = mkBtn("存相册");
+                saveBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                saveBtn.setPadding(dp(8), dp(4), dp(8), dp(4));
+                saveBtn.setFocusable(false);
+                LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                blp.leftMargin = dp(8);
+                row.addView(saveBtn, blp);
+
+                h = new ArchiveHolder();
+                h.title = title;
+                h.meta = meta;
+                h.saveBtn = saveBtn;
+                row.setTag(h);
+                convertView = row;
+            } else {
+                h = (ArchiveHolder) convertView.getTag();
+            }
+
+            final DownloadStore.Batch b = data.get(position);
+            final File f = ZipExportController.localFile(MainActivity.this, b.destUri);
+            String name = f != null ? f.getName() : ZipExportController.localName(b.destUri);
+            long size = f != null && f.isFile() ? f.length() : 0;
+            h.title.setText(name.isEmpty() ? "未命名.zip" : name);
+            SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
+            h.meta.setText(b.success + " 张 · " + Util.humanSize(size) + " · " + fmt.format(new Date(b.createdAt)));
+            boolean exists = f != null && f.isFile();
+            h.saveBtn.setEnabled(exists);
+            h.saveBtn.setAlpha(exists ? 1f : 0.4f);
+            h.saveBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    saveArchiveToSystem(b);
+                }
+            });
+            convertView.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    showArchiveActions(b);
+                }
+            });
+            return convertView;
+        }
+    }
+
     // ==================== 内置浏览器：书签收藏与浏览记录 ====================
 
     private static class BrowserEntryHolder {
@@ -915,6 +1287,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         hideKeyboard();
         pickerPanel.setVisibility(View.GONE);
         dlPanel.setVisibility(View.GONE);
+        hideArchivePanel();
         hideBrowserPanels();
         reloadBookmarks();
         bookmarksPanel.setVisibility(View.VISIBLE);
@@ -927,6 +1300,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         hideKeyboard();
         pickerPanel.setVisibility(View.GONE);
         dlPanel.setVisibility(View.GONE);
+        hideArchivePanel();
         hideBrowserPanels();
         reloadHistory();
         historyPanel.setVisibility(View.VISIBLE);
@@ -1002,6 +1376,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         hideKeyboard();
         hideBrowserPanels();
+        hideArchivePanel();
         pickerPanel.setVisibility(View.GONE);
         dlPanel.setVisibility(View.GONE);
         stopScroll();
@@ -1261,6 +1636,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         hideKeyboard();
         pickerPanel.setVisibility(View.GONE);
         hideBrowserPanels();
+        hideArchivePanel();
         stopScroll();
         webView.loadUrl(u);
     }
@@ -1300,6 +1676,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         dlPanel.setVisibility(View.GONE);
         hideBrowserPanels();
+        hideArchivePanel();
         refreshView();
         pickerPanel.setVisibility(View.VISIBLE);
         grid.setSelection(0);
@@ -2163,6 +2540,33 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         ilp.topMargin = dp(8);
         box.addView(info, ilp);
 
+        final RadioGroup destGroup = new RadioGroup(this);
+        destGroup.setOrientation(RadioGroup.VERTICAL);
+        final RadioButton localRb = new RadioButton(this);
+        final RadioButton systemRb = new RadioButton(this);
+        final TextView destHint = mkLabel("", 0xFF8E8E93, 11);
+        if (zip) {
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+            dlp.topMargin = dp(8);
+            box.addView(mkLabel("保存位置", 0xFF8E8E93, 12), dlp);
+            ColorStateList tint = new ColorStateList(
+                    new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+                    new int[]{0xFF64D2FF, 0xFF8E8E93});
+            localRb.setText("存到软件内（推荐）");
+            systemRb.setText("直接保存到相册/系统…");
+            localRb.setTextColor(Color.WHITE);
+            systemRb.setTextColor(Color.WHITE);
+            localRb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            systemRb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            localRb.setButtonTintList(tint);
+            systemRb.setButtonTintList(tint);
+            destGroup.addView(localRb);
+            destGroup.addView(systemRb);
+            localRb.setChecked(true);
+            box.addView(destGroup, new LinearLayout.LayoutParams(MATCH, WRAP));
+            box.addView(destHint, new LinearLayout.LayoutParams(MATCH, WRAP));
+        }
+
         LinearLayout startRow = new LinearLayout(this);
         startRow.setOrientation(LinearLayout.HORIZONTAL);
         startRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -2247,15 +2651,37 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         sv.addView(box, new ScrollView.LayoutParams(MATCH, WRAP));
 
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle(zip ? "导出 ZIP" : "批量保存到相册")
+                .setTitle(zip ? "打包 ZIP" : "批量保存到相册")
                 .setView(sv)
-                .setPositiveButton(zip ? "选择位置并导出" : "开始保存", null)
+                .setPositiveButton(zip ? "开始打包" : "开始保存", null)
                 .setNegativeButton("取消", null)
                 .create();
         dlg.setOnShowListener(new DialogInterface.OnShowListener() {
             @Override
             public void onShow(DialogInterface dialog) {
-                dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                final Button positive = dlg.getButton(AlertDialog.BUTTON_POSITIVE);
+                if (zip) {
+                    final Runnable refreshDest = new Runnable() {
+                        @Override
+                        public void run() {
+                            boolean local = localRb.isChecked();
+                            destHint.setText(local
+                                    ? "打包后保存在软件内，可在底部「压缩包」查看，再选择存到相册/系统或分享给其他应用"
+                                    : "将打开系统文件选择器，由你选择相册或下载位置");
+                            if (positive != null) {
+                                positive.setText(local ? "存到软件内并打包" : "选择位置并保存");
+                            }
+                        }
+                    };
+                    destGroup.setOnCheckedChangeListener(new RadioGroup.OnCheckedChangeListener() {
+                        @Override
+                        public void onCheckedChanged(RadioGroup group, int checkedId) {
+                            refreshDest.run();
+                        }
+                    });
+                    refreshDest.run();
+                }
+                positive.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
                         String base = FileNameGenerator.sanitizeBase(nameEt.getText().toString());
@@ -2270,12 +2696,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                         }
                         if (zip) {
                             dlg.dismiss();
-                            pendingZipItems = itemsCopy;
-                            pendingZipBase = base;
-                            pendingZipStart = start;
-                            pendingZipRef = currentRef;
-                            pendingZipTitle = pageTitle;
-                            launchZipPicker(base);
+                            if (localRb.isChecked()) {
+                                openDownloadPanelForSubmit();
+                                controller.submitZip(itemsCopy, base, start,
+                                        ZipExportController.LOCAL_NEW, currentRef, pageTitle);
+                                toast("已开始打包 ZIP 并保存到软件内（" + itemsCopy.size() + " 张）");
+                            } else {
+                                pendingZipItems = itemsCopy;
+                                pendingZipBase = base;
+                                pendingZipStart = start;
+                                pendingZipRef = currentRef;
+                                pendingZipTitle = pageTitle;
+                                launchZipPicker(base);
+                            }
                         } else {
                             dlg.dismiss();
                             startAlbumSave(itemsCopy, base, start);
@@ -2383,6 +2816,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void openDownloadPanelForSubmit() {
         pickerPanel.setVisibility(View.GONE);
+        hideArchivePanel();
         dlPanel.setVisibility(View.VISIBLE);
         resetZipDialogState();
     }
@@ -2415,6 +2849,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_ARCHIVE_SAVE) {
+            handleArchiveSaveResult(resultCode, data);
+            return;
+        }
         if (requestCode != REQ_ZIP) return;
         final List<ImageItem> items = pendingZipItems;
         final String base = pendingZipBase;
@@ -2450,6 +2888,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private void showDownloadPanel() {
         pickerPanel.setVisibility(View.GONE);
         hideBrowserPanels();
+        hideArchivePanel();
         dlPanel.setVisibility(View.VISIBLE);
         resetZipDialogState();
         controller.refresh();
@@ -2474,6 +2913,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         lastSnapshot = snap;
         renderDownloadPanel(snap);
         maybeShowZipDialog(snap);
+        if (archivePanel != null && archivePanel.getVisibility() == View.VISIBLE
+                && snap.type == DownloadStore.TYPE_ZIP && snap.state == DownloadStore.ZS_DONE) {
+            reloadArchives();
+        }
     }
 
     private void renderDownloadPanel(DownloadController.BatchSnapshot snap) {
@@ -2518,7 +2961,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     progress = 0;
                     break;
                 case DownloadStore.ZS_DONE:
-                    countText = "已导出 " + success + " / " + effectiveTotal + " 张";
+                    countText = (ZipExportController.isLocalDest(snap.destUri) ? "已保存到软件内 " : "已导出 ")
+                            + success + " / " + effectiveTotal + " 张";
                     progress = 100;
                     break;
                 case DownloadStore.ZS_CANCELLED:
@@ -2650,7 +3094,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 case DownloadStore.ZS_PACKING:
                     return "正在打包 " + b.packed + " / " + eff + " 张";
                 case DownloadStore.ZS_DONE:
-                    return "已导出 " + b.success + " / " + eff + " 张";
+                    return (ZipExportController.isLocalDest(b.destUri) ? "已保存到软件内 " : "已导出 ")
+                            + b.success + " / " + eff + " 张";
                 case DownloadStore.ZS_NEED_DECISION:
                     return "待处理：" + b.failed + " 张下载失败";
                 case DownloadStore.ZS_PAUSED_STORAGE:
@@ -2742,7 +3187,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         } else if (st == DownloadStore.ZS_PACK_FAILED) {
             String msg = snap.stateMsg == null || snap.stateMsg.isEmpty() ? "写入压缩包失败" : snap.stateMsg;
             new AlertDialog.Builder(this)
-                    .setTitle("导出 ZIP 失败")
+                    .setTitle("打包 ZIP 失败")
                     .setMessage(msg + "\n\n原图暂存仍然保留，可直接重试打包，或取消任务清理临时文件。")
                     .setPositiveButton("重试打包", new DialogInterface.OnClickListener() {
                         @Override
@@ -2777,7 +3222,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void confirmCancelZip(final long id) {
         new AlertDialog.Builder(this)
-                .setTitle("取消导出 ZIP？")
+                .setTitle("取消 ZIP 打包？")
                 .setMessage("将删除已下载的暂存文件和未完成的压缩包（已保存的记录保留在历史批次中）。")
                 .setPositiveButton("确认取消", new DialogInterface.OnClickListener() {
                     @Override
@@ -3133,6 +3578,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 || (historyPanel != null && historyPanel.getVisibility() == View.VISIBLE)) {
             hideBrowserPanels();
             updateBookmarkUi();
+            return;
+        }
+        if (archivePanel != null && archivePanel.getVisibility() == View.VISIBLE) {
+            archivePanel.setVisibility(View.GONE);
             return;
         }
         if (webView.canGoBack()) {

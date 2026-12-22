@@ -29,16 +29,23 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * ZIP 导出控制器（v1.3.0）。
+ * ZIP 打包控制器（v1.5.0 支持软件内存放）。
  * - 下载阶段：把每张原图按原始字节下载到应用私有暂存目录 files/zip_stage/batch_<id>/，
  *   支持 http(s)（手动跟随重定向，每一跳按新 URL 取 Cookie，不跨域沿用）与 data:/blob: 内嵌图片（分块 Base64 解码）；
  *   临时网络错误自动重试（2 秒 → 8 秒，最多额外 2 次）；失败保留原有序号，可重试或经用户确认后跳过；
- * - 打包阶段：所有图片就绪后用 ZipWriter 按 seq 顺序流式写入用户通过系统文件选择器指定的 URI；
+ * - 打包阶段：所有图片就绪后用 ZipWriter 按 seq 顺序流式写入目标：
+ *   默认写入应用私有目录 files/exports/<名称>.zip（destUri 以 local: 开头，先写 .part 再改名，避免残留半个包）；
+ *   用户也可以在命名弹窗里选择“直接保存到相册/系统”，继续走系统文件选择器 SAF 的 content:// URI；
  * - 存储空间不足时暂停整个批次，用户清理空间后点“继续导出”恢复；
  * - 取消任务会清理暂存文件、数据 payload 和未完成的压缩包；
  * - 应用重启后恢复批次状态：暂存完的原图仍在，被打断的下载标记失败可重试，打包中断则重新打包。
  */
 public class ZipExportController {
+
+    /** 软件内压缩包存放前缀（dest_uri 形如 local:xxx.zip）。 */
+    static final String LOCAL_PREFIX = "local:";
+    /** 提交时表示“由控制器分配一个软件内唯一文件名”。 */
+    static final String LOCAL_NEW = "local:*";
 
     public interface Host {
         void onZipChanged();
@@ -164,6 +171,62 @@ public class ZipExportController {
 
     static File stageDir(Context ctx, long batchId) {
         return new File(new File(ctx.getFilesDir(), "zip_stage"), "batch_" + batchId);
+    }
+
+    /** 软件内压缩包目录：应用私有 files/exports/，不占相册、不新增权限。 */
+    static File archiveDir(Context ctx) {
+        return new File(ctx.getFilesDir(), "exports");
+    }
+
+    static boolean isLocalPending(String destUri) {
+        return LOCAL_NEW.equals(destUri);
+    }
+
+    static boolean isLocalDest(String destUri) {
+        return destUri != null && destUri.startsWith(LOCAL_PREFIX)
+                && destUri.length() > LOCAL_PREFIX.length() && !LOCAL_NEW.equals(destUri);
+    }
+
+    static String localName(String destUri) {
+        if (!isLocalDest(destUri)) return "";
+        return destUri.substring(LOCAL_PREFIX.length());
+    }
+
+    /** 把 local: 文件名解析为软件内文件；非法名称（目录穿越等）返回 null。 */
+    static File localFile(Context ctx, String destUri) {
+        String name = localName(destUri);
+        if (name.isEmpty() || name.contains("/") || name.contains("\\") || name.contains("..")
+                || name.startsWith(".")) return null;
+        return new File(archiveDir(ctx), name);
+    }
+
+    /** 为软件内 ZIP 分配不重名的目标（同名文件或历史批次已占用时自动追加 _2、_3…）。 */
+    static synchronized String allocateLocalDest(Context ctx, DownloadStore store, String base) {
+        String b = base == null || base.trim().isEmpty() ? "图片" : base.trim();
+        File dir = archiveDir(ctx);
+        if (!dir.exists()) //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        for (int k = 1; k <= 999; k++) {
+            String name = b + (k == 1 ? "" : "_" + k) + ".zip";
+            String dest = LOCAL_PREFIX + name;
+            File f = new File(dir, name);
+            File part = new File(dir, name + ".part");
+            if (!f.exists() && !part.exists() && (store == null || !store.hasDestUri(dest))) {
+                return dest;
+            }
+        }
+        return LOCAL_PREFIX + b + "_" + System.currentTimeMillis() + ".zip";
+    }
+
+    static boolean deleteLocalFile(Context ctx, String destUri) {
+        File f = localFile(ctx, destUri);
+        if (f == null) return false;
+        boolean ok = true;
+        if (f.exists()) ok = f.delete();
+        File part = new File(f.getAbsolutePath() + ".part");
+        if (part.exists()) //noinspection ResultOfMethodCallIgnored
+            part.delete();
+        return ok;
     }
 
     static File stageFile(Context ctx, long batchId, int seq, String url) {
@@ -539,6 +602,7 @@ public class ZipExportController {
     }
 
     private void packBatch(long batchId) {
+        File localPart = null;
         try {
             DownloadStore.Batch b = store.getBatch(batchId);
             if (b == null || b.state != DownloadStore.ZS_PACKING) return;
@@ -553,11 +617,32 @@ public class ZipExportController {
                 entries.add(new ZipWriter.Entry(t.name, sf, b.createdAt));
             }
             if (entries.isEmpty()) throw new IOException("没有可打包的图片");
-            Uri uri = Uri.parse(b.destUri);
+
+            boolean local = isLocalDest(b.destUri);
+            File localOut = null;
+            if (local) {
+                localOut = localFile(ctx, b.destUri);
+                if (localOut == null) throw new IOException("无效的软件内压缩包路径");
+                File dir = localOut.getParentFile();
+                if (dir != null && !dir.exists() && !dir.mkdirs()) {
+                    throw new IOException("无法创建软件内压缩包目录");
+                }
+                if (localOut.exists()) //noinspection ResultOfMethodCallIgnored
+                    localOut.delete();
+                localPart = new File(localOut.getAbsolutePath() + ".part");
+                if (localPart.exists()) //noinspection ResultOfMethodCallIgnored
+                    localPart.delete();
+            }
+
             OutputStream raw = null;
             try {
-                raw = ctx.getContentResolver().openOutputStream(uri, "w");
-                if (raw == null) throw new IOException("无法打开导出位置");
+                if (local) {
+                    raw = new BufferedOutputStream(new FileOutputStream(localPart), 32768);
+                } else {
+                    Uri uri = Uri.parse(b.destUri);
+                    raw = ctx.getContentResolver().openOutputStream(uri, "w");
+                    if (raw == null) throw new IOException("无法打开导出位置");
+                }
                 ZipWriter.write(raw, entries, new ZipWriter.Progress() {
                     @Override
                     public void onEntry(int done, int total, String name) {
@@ -580,31 +665,48 @@ public class ZipExportController {
             }
             if (store.getBatchState(batchId) != DownloadStore.ZS_PACKING) {
                 // 打包过程中被取消
+                if (localPart != null && localPart.exists()) //noinspection ResultOfMethodCallIgnored
+                    localPart.delete();
                 deleteOutput(b.destUri);
                 cleanupStaging(batchId);
                 cleanupPayloads(batchId);
                 host.onZipChanged();
                 return;
             }
+            if (local) {
+                if (localOut.exists()) //noinspection ResultOfMethodCallIgnored
+                    localOut.delete();
+                if (!localPart.renameTo(localOut)) {
+                    throw new IOException("无法保存软件内压缩包");
+                }
+            }
             store.setPacked(batchId, entries.size());
             store.setBatchState(batchId, DownloadStore.ZS_DONE, "");
             cleanupStaging(batchId);
             cleanupPayloads(batchId);
             host.onZipChanged();
-            host.message("ZIP 导出完成：" + b.baseName + ".zip（共 " + entries.size() + " 张）");
+            if (local) {
+                host.message("ZIP 已保存到软件内：" + localName(b.destUri) + "（共 " + entries.size() + " 张）");
+            } else {
+                host.message("ZIP 导出完成：" + b.baseName + ".zip（共 " + entries.size() + " 张）");
+            }
         } catch (ZipWriter.CancelledException ce) {
+            if (localPart != null && localPart.exists()) //noinspection ResultOfMethodCallIgnored
+                localPart.delete();
             DownloadStore.Batch b = store.getBatch(batchId);
             if (b != null) deleteOutput(b.destUri);
             cleanupStaging(batchId);
             cleanupPayloads(batchId);
             host.onZipChanged();
         } catch (Throwable e) {
+            if (localPart != null && localPart.exists()) //noinspection ResultOfMethodCallIgnored
+                localPart.delete();
             int st = store.getBatchState(batchId);
             if (st == DownloadStore.ZS_PACKING) {
-                String msg = "导出失败：" + brief(e);
+                String msg = brief(e);
                 store.setBatchState(batchId, DownloadStore.ZS_PACK_FAILED, msg);
                 host.onZipChanged();
-                host.message("导出 ZIP 失败：" + brief(e));
+                host.message("打包 ZIP 失败：" + brief(e));
             } else if (st == DownloadStore.ZS_CANCELLED) {
                 DownloadStore.Batch b = store.getBatch(batchId);
                 if (b != null) deleteOutput(b.destUri);
@@ -799,6 +901,10 @@ public class ZipExportController {
 
     private void deleteOutput(String destUri) {
         if (destUri == null || destUri.isEmpty()) return;
+        if (isLocalDest(destUri)) {
+            deleteLocalFile(ctx, destUri);
+            return;
+        }
         try {
             Uri uri = Uri.parse(destUri);
             if ("content".equals(uri.getScheme())) {

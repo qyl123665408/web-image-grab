@@ -79,6 +79,10 @@ public class DownloadController {
         void onHistory(List<DownloadStore.Batch> batches);
     }
 
+    public interface ArchiveCallback {
+        void onArchives(List<DownloadStore.Batch> batches);
+    }
+
     private enum Category {TRANSIENT, AUTH, NOT_FOUND, STORAGE, OTHER}
 
     private static class Failure extends Exception {
@@ -248,6 +252,48 @@ public class DownloadController {
         });
     }
 
+    /** 读取已完成且保存在软件内部的 ZIP 压缩包（结果回调到主线程）。 */
+    public void requestLocalArchives(final ArchiveCallback cb) {
+        control.execute(new Runnable() {
+            @Override
+            public void run() {
+                final List<DownloadStore.Batch> list;
+                try {
+                    list = store.getLocalArchiveBatches(200);
+                } catch (Throwable t) {
+                    postMessage("读取软件内压缩包失败");
+                    return;
+                }
+                postMain(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (cb != null) cb.onArchives(list);
+                    }
+                });
+            }
+        });
+    }
+
+    /** 删除一个软件内压缩包文件并清空批次的目标地址（历史批次仍保留）。 */
+    public void deleteLocalArchive(final long batchId, final Runnable done) {
+        control.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    DownloadStore.Batch b = store.getBatch(batchId);
+                    if (b != null && ZipExportController.isLocalDest(b.destUri)) {
+                        ZipExportController.deleteLocalFile(app, b.destUri);
+                        store.clearDestUri(batchId);
+                        if (displayBatchId == batchId) postSnapshotLocked(batchId);
+                    }
+                } catch (Throwable t) {
+                    postMessage("删除压缩包失败：" + brief(t));
+                }
+                postMain(done);
+            }
+        });
+    }
+
     /**
      * 提交一批「批量保存到相册」任务。点击后立即返回（不阻塞主线程），
      * 建批次、按确认后的顺序生成文件名、暂存内嵌数据、分发下载都在控制线程完成。
@@ -378,10 +424,15 @@ public class DownloadController {
     private void createZipBatchLocked(List<ImageItem> items, String baseName, int startNum,
                                       String destUri, String pageUrl, String title) {
         long now = System.currentTimeMillis();
+        String useDest = destUri == null ? "" : destUri;
+        if (ZipExportController.isLocalPending(useDest)) {
+            // 默认存到软件内：自动分配唯一文件名（重名时追加 _2、_3…）
+            useDest = ZipExportController.allocateLocalDest(app, store, baseName);
+        }
         long batchId = store.createBatch(DownloadStore.TYPE_ZIP, pageUrl, title, baseName, startNum,
-                destUri == null ? "" : destUri, now);
+                useDest, now);
         if (batchId < 0) {
-            postMessage("创建导出批次失败");
+            postMessage("创建 ZIP 打包批次失败");
             return;
         }
         File pendingDir = new File(app.getFilesDir(), "pending");
