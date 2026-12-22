@@ -1,14 +1,14 @@
 {
-  "versionCode": 7,
-  "versionName": "1.3.0",
+  "versionCode": 8,
+  "versionName": "1.4.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.3.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.4.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.0.apk",
-  "apkSha256": "410b2da319be0fdce7d91b20cf6c929a7a1600309aa6fb0f6899add2e641239c",
-  "notes": "v1.3.0 图片排序、批量选择、自定义命名与 ZIP 导出：\n1. 新增「导出 ZIP」：用系统文件选择器选择保存位置，原图按确认后的顺序流式打包为一个 ZIP（UTF-8 中文文件名，Android/Windows 均可正常解压），不向相册额外写散图\n2. 批量保存到相册支持自定义名称 + 连续编号（默认 001 起，超 999 自动加宽），保存前预览文件名；存在同名文件时提示更改名称或自动为整批名称追加编号，禁止覆盖已有文件\n3. 排序：网页顺序 / 点选顺序（按点击先后编号）/ 自定义顺序；整体倒序、已选置顶 / 置底 / 移动到指定位置、撤销、恢复原始顺序；「已选排序」里拖动调整顺序，选中图片实时显示编号\n4. 批量选择：全选、取消全选、反选、区间选择（如第 10～50 张）、按序号表达式选择（如 1-10,15,20-35）、仅显示已选图片；同一页面再次抓取保留选择状态与自定义顺序\n5. 修复内嵌（data:/blob:）图片异步处理导致网页原始顺序错乱的问题；网格显示图片实时编号与分辨率\n6. 下载任务面板增加 [相册]/[ZIP] 类型标识与其他进行中任务汇总；ZIP 支持失败重试（保留原序号）、确认跳过失败项后重新连续编号打包、存储空间不足暂停/继续、取消清理临时文件、退出重开恢复；数据库增量升级保留历史记录"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.0.apk",
+  "apkSha256": "118f4d5ac2abe53e32cc97db4f1d2321f7eda5be38fcd5e541dc33f45e03fba9",
+  "notes": "v1.4.0 内置浏览器新增浏览记录与书签收藏：\n1. 地址栏下方新增工具栏：☆ 收藏本页 / 书签 / 浏览记录\n2. 打开 http/https 网页自动记录浏览历史：同一网址去重、累加访问次数并更新最近访问时间，最多保留最近 1000 条\n3. 一键收藏或取消收藏当前网页（已收藏显示金色 ★ 已收藏），网页标题异步加载后自动同步\n4. 「书签」「浏览记录」面板：点击条目直接重新打开、单条删除、清空全部（二次确认），按返回键或关闭收起\n5. 书签与浏览记录保存在应用私有 SQLite（browser.db），不新增权限、不上传；覆盖升级不影响已有下载历史与图片选择"
 }

@@ -4,13 +4,13 @@
 
 > Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
 
-**当前版本：v1.3.0**（versionCode 7）
+**当前版本：v1.4.0**（versionCode 8）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.3.0.apk`**（历史版本 `apk/WebImageGrab-v1.2.0.apk`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
+- 最新安装包：**`apk/WebImageGrab-v1.4.0.apk`**（历史版本 `apk/WebImageGrab-v1.3.0.apk`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
-- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 100 KB。
+- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 110 KB。
 
 > ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装新版。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装（数据库增量升级，保留历史下载记录）。
 
@@ -22,6 +22,12 @@
 ## 功能
 
 - **内置浏览器**：顶部地址栏输入网址或搜索词；需要登录才能看的网站直接在这里登录即可。
+- **浏览记录与书签收藏（v1.4.0）**：
+  - 地址栏下方固定工具栏：`☆ 收藏本页` / `书签` / `浏览记录`；
+  - 打开 `http` / `https` 网页自动记录浏览历史，按 URL 去重、累加访问次数并更新时间，最多保留最近 1000 条；
+  - 一键收藏 / 取消收藏当前页（已收藏显示 `★ 已收藏`，金色高亮），网页标题异步到达后自动同步书签与历史标题；
+  - 「书签」「浏览记录」面板支持点击条目重新打开、单条删除、清空全部（二次确认），按返回键或「关闭」收起；
+  - 数据保存在应用私有 SQLite（`browser.db`），不上传、不新增权限，卸载应用时一并清除。
 - **抓取图片**：覆盖 `<img>`、`srcset` 候选、常见懒加载属性、`<picture><source>`、CSS 背景图、网络层已加载资源、`blob:` 与 `data:` 内嵌图片；内嵌图片的异步处理不会再打乱网页原始顺序。
 - **自动滚动**：瀑布流 / 无限滚动页面自动向下滚动触发图片加载，滚到底自动停下，最多 80 次。
 - **自定义排序（v1.3.0）**：
@@ -53,18 +59,19 @@
 ## 使用步骤
 
 1. 打开 App，顶部输入网址（或搜索词）→ 点「前往」。
-2. 图片往下滑才出来的页面：先点底部「自动滚动」。
-3. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。
-4. 需要精细调整顺序：点底部「已选排序」→ 拖动 `≡` 或点选后置顶 / 置底 / 倒序。
-5. 点「保存到相册」或「导出 ZIP」→ 填写名称与起始编号、预览文件名 → 开始保存 / 选择位置并导出。
-6. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过；到相册的 `WebImageCatcher` 或所选 ZIP 位置查看结果。
+2. 想留到以后再看的网页：点地址栏下方「☆ 收藏本页」；之后从「书签」或「浏览记录」里点一下即可重新打开。
+3. 图片往下滑才出来的页面：先点底部「自动滚动」。
+4. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。
+5. 需要精细调整顺序：点底部「已选排序」→ 拖动 `≡` 或点选后置顶 / 置底 / 倒序。
+6. 点「保存到相册」或「导出 ZIP」→ 填写名称与起始编号、预览文件名 → 开始保存 / 选择位置并导出。
+7. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过；到相册的 `WebImageCatcher` 或所选 ZIP 位置查看结果。
 
 ## 仓库结构
 
 ```
 apk/
-  WebImageGrab-v1.3.0.apk      最新安装包
-  WebImageGrab-v1.2.0.apk      及更早的历史版本
+  WebImageGrab-v1.4.0.apk      最新安装包
+  WebImageGrab-v1.3.0.apk      及更早的历史版本
 docs/
   软件功能说明.md              面向使用者的功能文档
   代码说明.md                  面向开发者的代码文档
@@ -79,7 +86,8 @@ source/
   assets/scan.js              页面图片采集脚本（原地替换 blob 条目，保持网页原始顺序）
   res/drawable/ic_launcher.png
   src/com/doubao/imagegrab/
-    MainActivity.java         界面与交互（浏览器、选择/排序面板、命名弹窗、下载面板、ZIP 状态弹窗）
+    MainActivity.java         界面与交互（浏览器工具栏、书签/浏览记录面板、选择/排序面板、命名弹窗、下载面板、ZIP 状态弹窗）
+    BrowserStore.java         浏览记录与书签的 SQLite 持久化（browser.db，v1.4.0 新增）
     ImageScanner.java         注入 scan.js、轮询读取扫描结果（含页面地址与标题）
     ThumbnailLoader.java      预览加载、内存缓存、原图宽高回传、任务去重与取消
     ImageItem.java            图片数据模型（原始顺序、选中状态、点选顺序）
@@ -110,13 +118,13 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 ```json
 {
-  "versionCode": 8,
-  "versionName": "1.3.1",
+  "versionCode": 9,
+  "versionName": "1.4.1",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.1.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.1.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.3.1.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.3.1.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.1.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.1.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.4.1.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.4.1.apk"
   ],
   "apkUrl": "……（兼容旧版，等于 apkUrls[0]）",
   "apkUrlFallback": "……（兼容旧版，等于 apkUrls[1]）",
@@ -126,7 +134,7 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 ```
 
 5. `git add / commit / push`。
-6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.3.1`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.3.1.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
+6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.4.1`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.4.1.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
 
 说明：
 
@@ -153,10 +161,11 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 | `REQUEST_INSTALL_PACKAGES` | 下载完更新包后拉起系统安装界面 |
 | `WRITE_EXTERNAL_STORAGE`（仅 Android 9 及以下） | 保存图片到相册目录 |
 
-v1.3.0 没有新增任何权限：ZIP 导出使用系统文件选择器（SAF）授权目标文件写入，不需要存储读写权限。
+v1.4.0 没有新增任何权限：浏览记录与书签收藏保存在应用私有 SQLite（`browser.db`）中，无需存储权限；ZIP 导出仍使用系统文件选择器（SAF）授权目标文件写入。
 
 ## 更新记录
 
+- **v1.4.0**：内置浏览器新增浏览记录与书签收藏——地址栏下方固定工具栏（☆ 收藏本页 / 书签 / 浏览记录）；打开 http/https 网页自动记录历史（URL 去重、访问次数、最近访问时间，保留最近 1000 条）；一键收藏/取消收藏当前页并同步页面标题；书签与浏览记录面板支持点击重开、单条删除、清空全部（二次确认）；新增独立 `browser.db` 持久化，不新增权限。
 - **v1.3.0**：图片排序、批量选择、自定义命名与 ZIP 导出——三种排序模式（网页 / 点选 / 自定义）与实时编号、整体倒序 / 已选置顶 / 置底 / 移动到指定位置 / 撤销 / 恢复原始顺序、已选排序拖动；全选 / 反选 / 区间选择 / 按序号表达式选择 / 仅显示已选；保存到相册与导出 ZIP 共用自定义名称 + 起始编号 + 文件名预览，同名不覆盖（提示改名或整批自动追加编号）；ZIP 经系统文件选择器保存、UTF-8 中文名、流式打包、失败重试保留序号、确认跳过失败项后重新连续编号、空间不足暂停 / 继续、取消清理临时文件、退出恢复；修复内嵌图片异步处理导致顺序错乱；数据库增量升级到 v2；任务面板增加 `[相册]` / `[ZIP]` 标识与其他进行中任务汇总。
 - **v1.2.0**：批量下载与稳定性优化——下载任务面板；DownloadManager / 应用内流式下载 / 内嵌图片后台解码三类下载，SQLite 持久化与重开恢复；失败自动重试（2s→8s，最多 2 次）与仅重试失败项；Cookie 按目标域名获取且跨域不沿用；预览缓存与加载内存优化；移除 JS 原生接口；更新包安装前校验 SHA-256 / 包名 / 版本号 / 签名证书；签名口令改为本地未跟踪配置。
 - **v1.1.3**：更新清单地址从 `@main` 改为 jsDelivr `@latest`（最新 Release 标签），避开 `@main` 缓存长时间不刷新；同步创建 GitHub Release。
@@ -170,6 +179,7 @@ v1.3.0 没有新增任何权限：ZIP 导出使用系统文件选择器（SAF）
 - [x] 应用内自动检测更新（v1.1）
 - [x] 下载任务面板、进度统计、失败自动重试、后台恢复、预览内存优化、安全修复（v1.2.0）
 - [x] 图片排序（网页 / 点选 / 自定义 / 拖动 / 快捷排序 / 撤销）、批量选择（全选 / 反选 / 区间 / 序号表达式 / 仅显示已选）、自定义命名与连续编号、同名保护、批量保存到相册、导出 ZIP、ZIP 失败重试 / 跳过 / 暂停继续 / 取消清理 / 退出恢复、同页面保留选择与顺序、修复内嵌图片顺序（v1.3.0）
+- [x] 内置浏览器浏览记录与书签收藏：自动记录历史、一键收藏、面板点击重开、单条删除、清空、标题同步、SQLite 持久化（v1.4.0）
 - [ ] 高清候选选择：`srcset` 尺寸/像素密度正确解析（含带逗号 URL）、同组多尺寸默认选最大、长按大图预览
 - [ ] 动态滚动（边滚边收集、三次稳定检测）、增量抓取、扫描结果分批返回
 - [ ] 导出图片列表（txt / json）

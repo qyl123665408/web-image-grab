@@ -65,6 +65,7 @@ import java.io.File;
 import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashSet;
 import java.util.List;
@@ -72,10 +73,10 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 主界面（v1.3.0）：内置浏览器 + 图片选择/排序面板 + 下载任务面板。
+ * 主界面（v1.4.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/排序面板 + 下载任务面板。
  * 模块：ImageScanner / ThumbnailLoader / SelectionManager / FileNameGenerator /
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 导出）/
- * DownloadStore（SQLite 持久化）/ ImageSaver / UpdateManager。
+ * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
         DownloadController.Listener, UpdateManager.Listener {
@@ -123,6 +124,22 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private ThumbnailLoader thumbs;
     private DownloadController controller;
     private UpdateManager updateManager;
+    private BrowserStore browserStore;
+
+    // 内置浏览器：历史记录与书签面板
+    private LinearLayout bookmarksPanel;
+    private LinearLayout historyPanel;
+    private TextView bookmarksTitleTv;
+    private TextView historyTitleTv;
+    private ListView bookmarksList;
+    private ListView historyList;
+    private TextView bookmarksEmptyTv;
+    private TextView historyEmptyTv;
+    private BrowserEntryAdapter bookmarksAdapter;
+    private BrowserEntryAdapter historyAdapter;
+    private Button bookmarkToggleBtn;
+    private Button browserBookmarksBtn;
+    private Button browserHistoryBtn;
 
     private final SelectionManager selection = new SelectionManager();
     private List<ImageItem> viewItems = new ArrayList<>();
@@ -131,6 +148,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private volatile String currentRef = "";
     private String pageTitle = "";
+    private String currentTitle = "";
     private String ua = "";
 
     private boolean scrolling = false;
@@ -230,6 +248,51 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, new LinearLayout.LayoutParams(MATCH, dp(3)));
 
+        // ---------- 浏览器工具栏：收藏本页 / 书签 / 浏览记录 ----------
+        LinearLayout browserNav = new LinearLayout(this);
+        browserNav.setOrientation(LinearLayout.HORIZONTAL);
+        browserNav.setGravity(Gravity.CENTER_VERTICAL);
+        browserNav.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        browserNav.setPadding(dp(6), dp(2), dp(6), dp(6));
+
+        bookmarkToggleBtn = mkBtn("☆ 收藏本页");
+        bookmarkToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        bookmarkToggleBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        bookmarkToggleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                toggleBookmarkCurrentPage();
+            }
+        });
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(0, dp(34), 1.4f);
+        toggleLp.rightMargin = dp(5);
+        browserNav.addView(bookmarkToggleBtn, toggleLp);
+
+        browserBookmarksBtn = mkBtn("书签");
+        browserBookmarksBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        browserBookmarksBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        browserBookmarksBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showBookmarksPanel();
+            }
+        });
+        LinearLayout.LayoutParams bmLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        bmLp.rightMargin = dp(5);
+        browserNav.addView(browserBookmarksBtn, bmLp);
+
+        browserHistoryBtn = mkBtn("浏览记录");
+        browserHistoryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        browserHistoryBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        browserHistoryBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showHistoryPanel();
+            }
+        });
+        browserNav.addView(browserHistoryBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        root.addView(browserNav, new LinearLayout.LayoutParams(MATCH, WRAP));
+
         // ---------- 中间区域：WebView + 下载任务面板 + 图片选择面板 ----------
         FrameLayout container = new FrameLayout(this);
 
@@ -261,15 +324,26 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 if (url != null) {
                     urlInput.setText(url);
                     currentRef = url;
+                    currentTitle = "";
                     if (thumbs != null) thumbs.setReferer(url);
+                    updateBookmarkUi();
                 }
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
-                if (url != null) currentRef = url;
-                if (thumbs != null && url != null) thumbs.setReferer(url);
+                if (url != null) {
+                    currentRef = url;
+                    String wt = view.getTitle();
+                    if (wt != null && !wt.trim().isEmpty()) {
+                        currentTitle = wt.trim();
+                        pageTitle = currentTitle;
+                    }
+                    if (thumbs != null) thumbs.setReferer(url);
+                    recordBrowserVisit(url);
+                    updateBookmarkUi();
+                }
             }
         });
 
@@ -282,6 +356,21 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     progressBar.setVisibility(View.VISIBLE);
                     progressBar.setProgress(newProgress);
                 }
+            }
+
+            @Override
+            public void onReceivedTitle(WebView view, String title) {
+                super.onReceivedTitle(view, title);
+                if (title == null) return;
+                String t = title.trim();
+                if (t.isEmpty()) return;
+                currentTitle = t;
+                pageTitle = t;
+                if (browserStore != null && BrowserStore.isWebUrl(currentRef)) {
+                    browserStore.updateTitle(currentRef, t);
+                }
+                if (historyPanel != null && historyPanel.getVisibility() == View.VISIBLE) reloadHistory();
+                if (bookmarksPanel != null && bookmarksPanel.getVisibility() == View.VISIBLE) reloadBookmarks();
             }
         });
 
@@ -305,6 +394,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
         buildDownloadPanel(container);
         buildPickerPanel(container);
+        buildBrowserPanels(container);
 
         root.addView(container, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
@@ -372,6 +462,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
         updateManager = new UpdateManager(this, ua);
         updateManager.setListener(this);
+
+        browserStore = new BrowserStore(this);
 
         if (Build.VERSION.SDK_INT < 29
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -720,6 +812,369 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         container.addView(dlPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
+    // ==================== 内置浏览器：书签收藏与浏览记录 ====================
+
+    private static class BrowserEntryHolder {
+        TextView title;
+        TextView url;
+        TextView meta;
+        Button del;
+    }
+
+    private void buildBrowserPanels(FrameLayout container) {
+        bookmarksPanel = buildBrowserEntryPanel(container, false);
+        historyPanel = buildBrowserEntryPanel(container, true);
+    }
+
+    private LinearLayout buildBrowserEntryPanel(FrameLayout container, final boolean historyMode) {
+        final LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackgroundColor(0xF2151517);
+        panel.setVisibility(View.GONE);
+        panel.setClickable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        TextView title = new TextView(this);
+        title.setText(historyMode ? "浏览记录" : "书签收藏");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.getPaint().setFakeBoldText(true);
+        header.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        Button clearBtn = mkBtn("清空");
+        clearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        clearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmClearBrowser(historyMode);
+            }
+        });
+        addHeaderBtn(header, clearBtn);
+
+        Button closeBtn = mkBtn("关闭");
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                panel.setVisibility(View.GONE);
+                updateBookmarkUi();
+            }
+        });
+        addHeaderBtn(header, closeBtn);
+        panel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        FrameLayout listWrap = new FrameLayout(this);
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        list.setDividerHeight(0);
+        list.setBackgroundColor(0xFF151517);
+        list.setVerticalScrollBarEnabled(false);
+        list.setClipToPadding(false);
+        list.setPadding(dp(4), dp(4), dp(4), dp(4));
+        BrowserEntryAdapter adapter = new BrowserEntryAdapter(historyMode);
+        list.setAdapter(adapter);
+        listWrap.addView(list, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        TextView emptyTv = new TextView(this);
+        emptyTv.setTextColor(0xFF8E8E93);
+        emptyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        emptyTv.setGravity(Gravity.CENTER);
+        emptyTv.setPadding(dp(24), dp(24), dp(24), dp(24));
+        emptyTv.setText(historyMode ? "还没有浏览记录\n打开网页后会自动记录"
+                : "还没有书签\n打开网页后点上方“☆ 收藏本页”即可收藏");
+        listWrap.addView(emptyTv, new FrameLayout.LayoutParams(MATCH, MATCH));
+        list.setEmptyView(emptyTv);
+        panel.addView(listWrap, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        if (historyMode) {
+            historyTitleTv = title;
+            historyList = list;
+            historyEmptyTv = emptyTv;
+            historyAdapter = adapter;
+        } else {
+            bookmarksTitleTv = title;
+            bookmarksList = list;
+            bookmarksEmptyTv = emptyTv;
+            bookmarksAdapter = adapter;
+        }
+        container.addView(panel, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return panel;
+    }
+
+    private void hideBrowserPanels() {
+        if (bookmarksPanel != null) bookmarksPanel.setVisibility(View.GONE);
+        if (historyPanel != null) historyPanel.setVisibility(View.GONE);
+    }
+
+    private void showBookmarksPanel() {
+        hideKeyboard();
+        pickerPanel.setVisibility(View.GONE);
+        dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
+        reloadBookmarks();
+        bookmarksPanel.setVisibility(View.VISIBLE);
+        if (bookmarksList != null && bookmarksAdapter != null && bookmarksAdapter.getCount() > 0) {
+            bookmarksList.setSelection(0);
+        }
+    }
+
+    private void showHistoryPanel() {
+        hideKeyboard();
+        pickerPanel.setVisibility(View.GONE);
+        dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
+        reloadHistory();
+        historyPanel.setVisibility(View.VISIBLE);
+        if (historyList != null && historyAdapter != null && historyAdapter.getCount() > 0) {
+            historyList.setSelection(0);
+        }
+    }
+
+    private void reloadBookmarks() {
+        if (browserStore == null || bookmarksAdapter == null) return;
+        List<BrowserStore.Entry> list = browserStore.listBookmarks();
+        bookmarksAdapter.setData(list);
+        bookmarksTitleTv.setText("书签收藏（" + list.size() + "）");
+    }
+
+    private void reloadHistory() {
+        if (browserStore == null || historyAdapter == null) return;
+        List<BrowserStore.Entry> list = browserStore.listHistory(1000);
+        historyAdapter.setData(list);
+        historyTitleTv.setText("浏览记录（" + list.size() + "）");
+    }
+
+    private void toggleBookmarkCurrentPage() {
+        if (browserStore == null) return;
+        String url = currentRef;
+        if (!BrowserStore.isWebUrl(url)) {
+            String wu = webView.getUrl();
+            if (BrowserStore.isWebUrl(wu)) url = wu;
+        }
+        if (!BrowserStore.isWebUrl(url)) {
+            toast("请先打开一个网页");
+            return;
+        }
+        if (browserStore.isBookmarked(url)) {
+            browserStore.removeBookmark(url);
+            toast("已取消收藏");
+        } else {
+            String title = currentTitle;
+            if (title == null || title.trim().isEmpty()) {
+                String wt = webView.getTitle();
+                title = wt == null ? "" : wt.trim();
+            }
+            browserStore.addBookmark(url, title);
+            toast("已收藏本页");
+        }
+        updateBookmarkUi();
+        if (bookmarksPanel != null && bookmarksPanel.getVisibility() == View.VISIBLE) reloadBookmarks();
+    }
+
+    private void updateBookmarkUi() {
+        if (bookmarkToggleBtn == null) return;
+        boolean marked = browserStore != null && BrowserStore.isWebUrl(currentRef)
+                && browserStore.isBookmarked(currentRef);
+        bookmarkToggleBtn.setText(marked ? "★ 已收藏" : "☆ 收藏本页");
+        bookmarkToggleBtn.setTextColor(marked ? 0xFFFFD60A : Color.WHITE);
+    }
+
+    private void recordBrowserVisit(String url) {
+        if (browserStore == null || !BrowserStore.isWebUrl(url)) return;
+        String title = currentTitle;
+        if (title == null || title.trim().isEmpty()) {
+            String wt = webView.getTitle();
+            title = wt == null ? "" : wt.trim();
+        }
+        browserStore.recordVisit(url, title);
+        if (historyPanel != null && historyPanel.getVisibility() == View.VISIBLE) reloadHistory();
+    }
+
+    private void openBrowserUrl(String url) {
+        if (!BrowserStore.isWebUrl(url)) {
+            toast("链接无效");
+            return;
+        }
+        hideKeyboard();
+        hideBrowserPanels();
+        pickerPanel.setVisibility(View.GONE);
+        dlPanel.setVisibility(View.GONE);
+        stopScroll();
+        urlInput.setText(url);
+        webView.loadUrl(url);
+    }
+
+    private void deleteBrowserEntry(boolean historyMode, BrowserStore.Entry e) {
+        if (browserStore == null || e == null) return;
+        if (historyMode) {
+            browserStore.deleteHistory(e.id);
+            toast("已删除该条浏览记录");
+            reloadHistory();
+        } else {
+            browserStore.removeBookmark(e.url);
+            toast("已删除书签");
+            updateBookmarkUi();
+            reloadBookmarks();
+        }
+    }
+
+    private void confirmClearBrowser(final boolean historyMode) {
+        if (browserStore == null) return;
+        final int n = historyMode ? browserStore.historyCount() : browserStore.bookmarkCount();
+        if (n == 0) {
+            toast(historyMode ? "还没有浏览记录" : "还没有书签");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(historyMode ? "清空浏览记录？" : "清空全部书签？")
+                .setMessage(historyMode
+                        ? "将删除全部 " + n + " 条浏览记录，操作不可撤销。"
+                        : "将删除全部 " + n + " 个书签，操作不可撤销。")
+                .setPositiveButton("确认清空", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (historyMode) {
+                            browserStore.clearHistory();
+                            reloadHistory();
+                            toast("已清空浏览记录");
+                        } else {
+                            browserStore.clearBookmarks();
+                            reloadBookmarks();
+                            updateBookmarkUi();
+                            toast("已清空书签");
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String formatBrowserTime(long ts) {
+        if (ts <= 0) return "";
+        Calendar now = Calendar.getInstance();
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(ts);
+        boolean sameDay = now.get(Calendar.YEAR) == c.get(Calendar.YEAR)
+                && now.get(Calendar.DAY_OF_YEAR) == c.get(Calendar.DAY_OF_YEAR);
+        boolean sameYear = now.get(Calendar.YEAR) == c.get(Calendar.YEAR);
+        String pattern = sameDay ? "'今天' HH:mm" : (sameYear ? "MM-dd HH:mm" : "yyyy-MM-dd HH:mm");
+        return new SimpleDateFormat(pattern, Locale.US).format(new Date(ts));
+    }
+
+    private class BrowserEntryAdapter extends BaseAdapter {
+        private final boolean historyMode;
+        private List<BrowserStore.Entry> data = new ArrayList<>();
+
+        BrowserEntryAdapter(boolean historyMode) {
+            this.historyMode = historyMode;
+        }
+
+        void setData(List<BrowserStore.Entry> list) {
+            data = list == null ? new ArrayList<BrowserStore.Entry>() : list;
+            notifyDataSetChanged();
+        }
+
+        @Override
+        public int getCount() {
+            return data.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return data.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return data.get(position).id;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            BrowserEntryHolder h;
+            if (convertView == null) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(10), dp(9), dp(8), dp(9));
+
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                row.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+                TextView title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                title.setSingleLine(true);
+                title.setEllipsize(TextUtils.TruncateAt.END);
+                col.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                TextView url = new TextView(MainActivity.this);
+                url.setTextColor(0xFF8E8E93);
+                url.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                url.setSingleLine(true);
+                url.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+                LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(MATCH, WRAP);
+                ulp.topMargin = dp(2);
+                col.addView(url, ulp);
+
+                TextView meta = new TextView(MainActivity.this);
+                meta.setTextColor(0xFF9A9AA0);
+                meta.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                meta.setSingleLine(true);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+                mlp.topMargin = dp(2);
+                col.addView(meta, mlp);
+
+                Button del = mkBtn("删除");
+                del.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                del.setPadding(dp(8), dp(4), dp(8), dp(4));
+                del.setFocusable(false);
+                LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(WRAP, WRAP);
+                dlp.leftMargin = dp(8);
+                row.addView(del, dlp);
+
+                h = new BrowserEntryHolder();
+                h.title = title;
+                h.url = url;
+                h.meta = meta;
+                h.del = del;
+                row.setTag(h);
+                convertView = row;
+            } else {
+                h = (BrowserEntryHolder) convertView.getTag();
+            }
+
+            final BrowserStore.Entry e = data.get(position);
+            String titleText = e.title == null || e.title.trim().isEmpty() ? e.url : e.title;
+            h.title.setText(titleText);
+            h.url.setText(e.url);
+            if (historyMode) {
+                h.meta.setText(formatBrowserTime(e.time) + (e.visits > 1 ? " · 访问 " + e.visits + " 次" : ""));
+            } else {
+                h.meta.setText("收藏于 " + formatBrowserTime(e.time));
+            }
+            convertView.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openBrowserUrl(e.url);
+                }
+            });
+            h.del.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    deleteBrowserEntry(historyMode, e);
+                }
+            });
+            return convertView;
+        }
+    }
+
     private void addToolBtn(LinearLayout row, Button b, int rightMargin) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
         lp.rightMargin = rightMargin;
@@ -805,6 +1260,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         hideKeyboard();
         pickerPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
         stopScroll();
         webView.loadUrl(u);
     }
@@ -833,6 +1289,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             t = wt == null ? "" : wt;
         }
         pageTitle = t;
+        if (t != null && !t.trim().isEmpty() && (currentTitle == null || currentTitle.isEmpty())) {
+            currentTitle = t.trim();
+        }
         String saved = loadSelectionState(ref != null && !ref.isEmpty() ? ref : currentRef);
         int restored = selection.load(items, saved);
         if (selection.size() == 0) {
@@ -840,6 +1299,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             return;
         }
         dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
         refreshView();
         pickerPanel.setVisibility(View.VISIBLE);
         grid.setSelection(0);
@@ -1989,6 +2449,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void showDownloadPanel() {
         pickerPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
         dlPanel.setVisibility(View.VISIBLE);
         resetZipDialogState();
         controller.refresh();
@@ -2668,6 +3129,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             dlPanel.setVisibility(View.GONE);
             return;
         }
+        if ((bookmarksPanel != null && bookmarksPanel.getVisibility() == View.VISIBLE)
+                || (historyPanel != null && historyPanel.getVisibility() == View.VISIBLE)) {
+            hideBrowserPanels();
+            updateBookmarkUi();
+            return;
+        }
         if (webView.canGoBack()) {
             webView.goBack();
             return;
@@ -2699,6 +3166,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         if (scanner != null) scanner.cancel();
         if (thumbs != null) thumbs.shutdown();
         if (controller != null) controller.shutdown();
+        if (browserStore != null) browserStore.close();
         if (webView != null) {
             webView.destroy();
         }
