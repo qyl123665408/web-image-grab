@@ -1,14 +1,14 @@
 {
-  "versionCode": 12,
-  "versionName": "1.8.0",
+  "versionCode": 13,
+  "versionName": "1.8.1",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.8.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.8.1.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
-  "apkSha256": "369c34ec00043071650c939ef58b0e0c035f89ba81467f92322bd6c3fb7e4085",
-  "notes": "v1.8.0 压缩包面板升级为「多选 / 导入漫藏 / 导入相册」三个入口：\n1. 顶部新增「☐ 多选」开关，默认关闭=单选；关闭时点「导入漫藏」选 1 个 ZIP 走漫藏单话确认页，点「导入相册」选 1 个 ZIP 另存\n2. 打开「☑ 多选」后可多选压缩包：点「导入漫藏」不会合并压缩包，而是把多个独立单话 ZIP 原样导出到所选文件夹（同名自动 _2、_3），并给出漫藏 3.1.0 应用内「批量追加章节」多选导入步骤，附「打开漫藏」按钮\n3. 多选后点「导入相册」可一次另存多个 ZIP 到所选文件夹\n4. 配合漫藏 3.1.0 多话一次导入；联想等系统首次「打开漫藏」如提示读取应用列表，按弹窗指引授权一次即可\n5. 条目菜单精简为分享与删除；数据库与权限不变"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
+  "apkSha256": "da847a995e21cec4fc82416c4d418120616d7a169166341e8c7233871add61d6",
+  "notes": "v1.8.1 修复长列表滑动被弹回顶部的问题：\n1. 「我的压缩包」列表：间隔刷新不再每秒把列表拉回顶部，压缩包数据未变化时不再重绘列表，滚动中暂停刷新并在滚动停止后补刷新、保持当前可见位置\n2. 「浏览记录」与「书签收藏」列表：同样在滚动中暂停刷新、数据未变不重绘、刷新后保持首个可见项位置，网页标题异步变化时不再打断翻看\n3. 功能与数据不变，直接覆盖安装即可（versionCode 12 → 13）"
 }

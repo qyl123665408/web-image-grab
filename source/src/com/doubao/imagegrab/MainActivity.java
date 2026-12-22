@@ -83,8 +83,8 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 主界面（v1.8.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
- * （顶部「多选 / 导入漫藏 / 导入相册」三个入口，默认单选；多选可批量存文件夹或导出多个单话 ZIP 供漫藏应用内一次多选导入）。
+ * 主界面（v1.8.1）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
+ * （顶部「多选 / 导入漫藏 / 导入相册」三个入口，默认单选；多选可批量存文件夹或导出多个单话 ZIP 供漫藏应用内一次多选导入；v1.8.1 修复长列表滚动被定时刷新弹回顶部）。
  * 模块：ImageScanner / ThumbnailLoader / WidthGroupController / SelectionManager / FileNameGenerator /
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
  * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager / MancangV1 / ArchiveBatchUtil。
@@ -193,6 +193,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private TextView historyEmptyTv;
     private BrowserEntryAdapter bookmarksAdapter;
     private BrowserEntryAdapter historyAdapter;
+    private boolean historyListBusy = false;
+    private boolean bookmarkListBusy = false;
+    private boolean historyReloadPending = false;
+    private boolean bookmarkReloadPending = false;
     private Button bookmarkToggleBtn;
     private Button browserBookmarksBtn;
     private Button browserHistoryBtn;
@@ -213,6 +217,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private TextView archiveSelectCountTv;
     private Button archiveSelectConfirmBtn;
     private boolean archiveMultiEnabled = false;
+    private boolean archiveListBusy = false;
+    private boolean archiveReloadPending = false;
+    private String lastArchiveSnapKey = "";
     private boolean archiveSelecting = false;
     private boolean archiveSelectionMulti = false;
     private int archiveActionMode = ARCHIVE_ACTION_NONE;
@@ -1300,6 +1307,20 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         archiveList.setPadding(dp(4), dp(4), dp(4), dp(4));
         archiveAdapter = new ArchiveAdapter();
         archiveList.setAdapter(archiveAdapter);
+        archiveList.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                archiveListBusy = scrollState != SCROLL_STATE_IDLE;
+                if (!archiveListBusy && archiveReloadPending) {
+                    archiveReloadPending = false;
+                    reloadArchives();
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+            }
+        });
         listWrap.addView(archiveList, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         archiveEmptyTv = new TextView(this);
@@ -1343,6 +1364,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private void hideArchivePanel() {
         exitArchiveSelectionMode();
         archiveMultiEnabled = false;
+        archiveListBusy = false;
+        archiveReloadPending = false;
         refreshArchiveActionBar();
         if (archivePanel != null) archivePanel.setVisibility(View.GONE);
     }
@@ -1353,18 +1376,31 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         dlPanel.setVisibility(View.GONE);
         hideBrowserPanels();
         archiveMultiEnabled = false;
+        archiveListBusy = false;
+        archiveReloadPending = false;
         exitArchiveSelectionMode();
         refreshArchiveActionBar();
         archivePanel.setVisibility(View.VISIBLE);
+        if (archiveList != null && archiveAdapter != null && archiveAdapter.getCount() > 0) {
+            archiveList.setSelection(0);
+        }
         reloadArchives();
     }
 
     private void reloadArchives() {
         if (controller == null || archiveAdapter == null) return;
+        if (archiveListBusy) {
+            archiveReloadPending = true;
+            return;
+        }
         controller.requestLocalArchives(new DownloadController.ArchiveCallback() {
             @Override
             public void onArchives(List<DownloadStore.Batch> batches) {
                 if (isFinishing() || archiveAdapter == null) return;
+                if (archiveListBusy) {
+                    archiveReloadPending = true;
+                    return;
+                }
                 List<DownloadStore.Batch> out = new ArrayList<>();
                 if (batches != null) {
                     for (DownloadStore.Batch b : batches) {
@@ -1372,11 +1408,21 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                         if (f != null && f.isFile() && f.length() > 0) out.add(b);
                     }
                 }
-                archiveAdapter.setData(out);
+                int anchorPos = 0;
+                int anchorTop = 0;
+                boolean hasAnchor = false;
+                if (archiveList != null && archivePanel != null
+                        && archivePanel.getVisibility() == View.VISIBLE && archiveList.getChildCount() > 0) {
+                    anchorPos = archiveList.getFirstVisiblePosition();
+                    anchorTop = archiveList.getChildAt(0).getTop();
+                    hasAnchor = anchorPos > 0 || anchorTop != 0;
+                }
+                boolean changed = archiveAdapter.setData(out);
                 if (archiveSelecting) pruneArchiveSelection(out);
                 if (archiveTitleTv != null) archiveTitleTv.setText("我的压缩包（" + out.size() + "）");
-                if (archiveList != null && out.size() > 0 && archiveList.getSelectedItemPosition() < 0) {
-                    archiveList.setSelection(0);
+                // 不再在刷新时 setSelection(0)：保留用户当前滚动位置，避免每秒轮询把列表弹回顶部
+                if (changed && hasAnchor && archiveList != null) {
+                    archiveList.setSelectionFromTop(anchorPos, anchorTop);
                 }
             }
         });
@@ -2038,9 +2084,26 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private class ArchiveAdapter extends BaseAdapter {
         private List<DownloadStore.Batch> data = new ArrayList<>();
 
-        void setData(List<DownloadStore.Batch> list) {
-            data = list == null ? new ArrayList<DownloadStore.Batch>() : list;
+        boolean setData(List<DownloadStore.Batch> list) {
+            List<DownloadStore.Batch> next = list == null ? new ArrayList<DownloadStore.Batch>() : list;
+            if (data.size() == next.size()) {
+                boolean same = true;
+                for (int i = 0; i < data.size(); i++) {
+                    DownloadStore.Batch a = data.get(i);
+                    DownloadStore.Batch b = next.get(i);
+                    if (a == b) continue;
+                    if (a == null || b == null || a.id != b.id || a.total != b.total || a.success != b.success
+                            || a.createdAt != b.createdAt || !TextUtils.equals(a.destUri, b.destUri)
+                            || !TextUtils.equals(a.baseName, b.baseName)) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same) return false;
+            }
+            data = next;
             notifyDataSetChanged();
+            return true;
         }
 
         @Override
@@ -2205,6 +2268,13 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (historyMode) {
+                    historyListBusy = false;
+                    historyReloadPending = false;
+                } else {
+                    bookmarkListBusy = false;
+                    bookmarkReloadPending = false;
+                }
                 panel.setVisibility(View.GONE);
                 updateBookmarkUi();
             }
@@ -2222,6 +2292,29 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         list.setPadding(dp(4), dp(4), dp(4), dp(4));
         BrowserEntryAdapter adapter = new BrowserEntryAdapter(historyMode);
         list.setAdapter(adapter);
+        list.setOnScrollListener(new AbsListView.OnScrollListener() {
+            @Override
+            public void onScrollStateChanged(AbsListView view, int scrollState) {
+                boolean busy = scrollState != SCROLL_STATE_IDLE;
+                if (historyMode) {
+                    historyListBusy = busy;
+                    if (!busy && historyReloadPending) {
+                        historyReloadPending = false;
+                        reloadHistory();
+                    }
+                } else {
+                    bookmarkListBusy = busy;
+                    if (!busy && bookmarkReloadPending) {
+                        bookmarkReloadPending = false;
+                        reloadBookmarks();
+                    }
+                }
+            }
+
+            @Override
+            public void onScroll(AbsListView view, int firstVisibleItem, int visibleItemCount, int totalItemCount) {
+            }
+        });
         listWrap.addView(list, new FrameLayout.LayoutParams(MATCH, MATCH));
 
         TextView emptyTv = new TextView(this);
@@ -2253,6 +2346,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private void hideBrowserPanels() {
         if (bookmarksPanel != null) bookmarksPanel.setVisibility(View.GONE);
         if (historyPanel != null) historyPanel.setVisibility(View.GONE);
+        historyListBusy = false;
+        bookmarkListBusy = false;
+        historyReloadPending = false;
+        bookmarkReloadPending = false;
     }
 
     private void showBookmarksPanel() {
@@ -2260,10 +2357,11 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         dlPanel.setVisibility(View.GONE);
         hideArchivePanel();
+        boolean wasVisible = bookmarksPanel != null && bookmarksPanel.getVisibility() == View.VISIBLE;
         hideBrowserPanels();
         reloadBookmarks();
         bookmarksPanel.setVisibility(View.VISIBLE);
-        if (bookmarksList != null && bookmarksAdapter != null && bookmarksAdapter.getCount() > 0) {
+        if (!wasVisible && bookmarksList != null && bookmarksAdapter != null && bookmarksAdapter.getCount() > 0) {
             bookmarksList.setSelection(0);
         }
     }
@@ -2273,26 +2371,59 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         dlPanel.setVisibility(View.GONE);
         hideArchivePanel();
+        boolean wasVisible = historyPanel != null && historyPanel.getVisibility() == View.VISIBLE;
         hideBrowserPanels();
         reloadHistory();
         historyPanel.setVisibility(View.VISIBLE);
-        if (historyList != null && historyAdapter != null && historyAdapter.getCount() > 0) {
+        if (!wasVisible && historyList != null && historyAdapter != null && historyAdapter.getCount() > 0) {
             historyList.setSelection(0);
         }
     }
 
     private void reloadBookmarks() {
         if (browserStore == null || bookmarksAdapter == null) return;
+        if (bookmarkListBusy) {
+            bookmarkReloadPending = true;
+            return;
+        }
         List<BrowserStore.Entry> list = browserStore.listBookmarks();
-        bookmarksAdapter.setData(list);
+        int anchorPos = 0;
+        int anchorTop = 0;
+        boolean hasAnchor = false;
+        if (bookmarksList != null && bookmarksPanel != null
+                && bookmarksPanel.getVisibility() == View.VISIBLE && bookmarksList.getChildCount() > 0) {
+            anchorPos = bookmarksList.getFirstVisiblePosition();
+            anchorTop = bookmarksList.getChildAt(0).getTop();
+            hasAnchor = anchorPos > 0 || anchorTop != 0;
+        }
+        boolean changed = bookmarksAdapter.setData(list);
         bookmarksTitleTv.setText("书签收藏（" + list.size() + "）");
+        if (changed && hasAnchor && bookmarksList != null) {
+            bookmarksList.setSelectionFromTop(anchorPos, anchorTop);
+        }
     }
 
     private void reloadHistory() {
         if (browserStore == null || historyAdapter == null) return;
+        if (historyListBusy) {
+            historyReloadPending = true;
+            return;
+        }
         List<BrowserStore.Entry> list = browserStore.listHistory(1000);
-        historyAdapter.setData(list);
+        int anchorPos = 0;
+        int anchorTop = 0;
+        boolean hasAnchor = false;
+        if (historyList != null && historyPanel != null
+                && historyPanel.getVisibility() == View.VISIBLE && historyList.getChildCount() > 0) {
+            anchorPos = historyList.getFirstVisiblePosition();
+            anchorTop = historyList.getChildAt(0).getTop();
+            hasAnchor = anchorPos > 0 || anchorTop != 0;
+        }
+        boolean changed = historyAdapter.setData(list);
         historyTitleTv.setText("浏览记录（" + list.size() + "）");
+        if (changed && hasAnchor && historyList != null) {
+            historyList.setSelectionFromTop(anchorPos, anchorTop);
+        }
     }
 
     private void toggleBookmarkCurrentPage() {
@@ -2421,9 +2552,25 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             this.historyMode = historyMode;
         }
 
-        void setData(List<BrowserStore.Entry> list) {
-            data = list == null ? new ArrayList<BrowserStore.Entry>() : list;
+        boolean setData(List<BrowserStore.Entry> list) {
+            List<BrowserStore.Entry> next = list == null ? new ArrayList<BrowserStore.Entry>() : list;
+            if (data.size() == next.size()) {
+                boolean same = true;
+                for (int i = 0; i < data.size(); i++) {
+                    BrowserStore.Entry a = data.get(i);
+                    BrowserStore.Entry b = next.get(i);
+                    if (a == b) continue;
+                    if (a == null || b == null || a.id != b.id || a.time != b.time || a.visits != b.visits
+                            || !TextUtils.equals(a.url, b.url) || !TextUtils.equals(a.title, b.title)) {
+                        same = false;
+                        break;
+                    }
+                }
+                if (same) return false;
+            }
+            data = next;
             notifyDataSetChanged();
+            return true;
         }
 
         @Override
@@ -4466,8 +4613,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         renderDownloadPanel(snap);
         maybeShowZipDialog(snap);
         if (archivePanel != null && archivePanel.getVisibility() == View.VISIBLE
-                && snap.type == DownloadStore.TYPE_ZIP && snap.state == DownloadStore.ZS_DONE) {
-            reloadArchives();
+                && snap.type == DownloadStore.TYPE_ZIP) {
+            if (snap.state == DownloadStore.ZS_DONE) {
+                // 轮询每秒都会回调同一个 DONE 快照，只在快照真正变化时刷新压缩包列表
+                String key = snap.batchId + ":" + snap.state + ":" + snap.packed + ":"
+                        + snap.success + ":" + snap.failed + ":" + snap.destUri;
+                if (!key.equals(lastArchiveSnapKey)) {
+                    lastArchiveSnapKey = key;
+                    reloadArchives();
+                }
+            } else {
+                lastArchiveSnapKey = "";
+            }
         }
     }
 
