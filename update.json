@@ -1,14 +1,14 @@
 {
-  "versionCode": 13,
-  "versionName": "1.8.1",
+  "versionCode": 14,
+  "versionName": "1.9.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.8.1.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.9.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-  "apkSha256": "da847a995e21cec4fc82416c4d418120616d7a169166341e8c7233871add61d6",
-  "notes": "v1.8.1 修复长列表滑动被弹回顶部的问题：\n1. 「我的压缩包」列表：间隔刷新不再每秒把列表拉回顶部，压缩包数据未变化时不再重绘列表，滚动中暂停刷新并在滚动停止后补刷新、保持当前可见位置\n2. 「浏览记录」与「书签收藏」列表：同样在滚动中暂停刷新、数据未变不重绘、刷新后保持首个可见项位置，网页标题异步变化时不再打断翻看\n3. 功能与数据不变，直接覆盖安装即可（versionCode 12 → 13）"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+  "apkSha256": "6bd5eb1f5fae377d6b8cf8c5e4e164949c5299428544b57be985dcc4c605b5b5",
+  "notes": "v1.9.0 接入漫藏批量追加章节 V2 接口（漫藏 3.2.0+）：\n1. 压缩包面板新增「追加章节」入口：默认单选可追加 1 个压缩包（单章），点「☑ 多选」后可勾选多个压缩包按勾选顺序批量追加到同一本已有作品末尾\n2. 追加前输入目标漫画书名，直接调用漫藏 V2 APPEND_CHAPTERS_V2（显式组件 + ClipData + 临时读授权），不再需要先导出到文件夹再进漫藏手动批量导入；仍保留「导入漫藏」V1 单话导入 / 插入 / 新建能力\n3. 完整处理 V2 回执：新增话数、图片数、跳过重复话数，以及 duplicate / cancelled / invalid_input / busy / permission_denied / insufficient_space / failed / 结果未确认\n4. 不改数据库、不新增权限，直接覆盖安装"
 }

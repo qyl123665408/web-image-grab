@@ -28,6 +28,7 @@ import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.text.Editable;
+import android.text.InputType;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Base64;
@@ -83,11 +84,12 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 主界面（v1.8.1）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
- * （顶部「多选 / 导入漫藏 / 导入相册」三个入口，默认单选；多选可批量存文件夹或导出多个单话 ZIP 供漫藏应用内一次多选导入；v1.8.1 修复长列表滚动被定时刷新弹回顶部）。
+ * 主界面（v1.9.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
+ * （顶部「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口，默认单选；导入漫藏保持 V1 单话导入/新建/插入；
+ * 追加章节调用漫藏 V2 批量追加接口，支持单章或按勾选顺序批量追加到已有作品末尾；v1.8.1 修复长列表滚动被定时刷新弹回顶部）。
  * 模块：ImageScanner / ThumbnailLoader / WidthGroupController / SelectionManager / FileNameGenerator /
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
- * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager / MancangV1 / ArchiveBatchUtil。
+ * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager / MancangV1 / MancangV2 / ArchiveBatchUtil。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
         DownloadController.Listener, UpdateManager.Listener {
@@ -97,14 +99,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private static final int REQ_ZIP = 1001;
     private static final int REQ_ARCHIVE_SAVE = 1002;
     private static final int REQ_MANCANG_IMPORT = 1003;
+    private static final int REQ_MANCANG_APPEND = 1005;
     private static final int REQ_ARCHIVE_TREE = 1004;
     private static final int ARCHIVE_ACTION_NONE = 0;
     private static final int ARCHIVE_ACTION_MANCANG = 1;
     private static final int ARCHIVE_ACTION_SAVE = 2;
-    private static final int ARCHIVE_TREE_SAVE_MULTI = 1;
-    private static final int ARCHIVE_TREE_MANCANG_APPEND = 2;
+    private static final int ARCHIVE_ACTION_MANCANG_V2 = 3;
+    private static final int MANCANG_KIND_NONE = 0;
+    private static final int MANCANG_KIND_V1 = 1;
+    private static final int MANCANG_KIND_V2 = 2;
     private static final String STATE_MANCANG_REQ = "mancang.pending.requestId";
     private static final String STATE_MANCANG_NAME = "mancang.pending.archiveName";
+    private static final String STATE_MANCANG_KIND = "mancang.pending.kind";
     private static final String SEL_PREFS = "wig_selection";
 
     private WebView webView;
@@ -210,6 +216,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private LinearLayout archiveActionBar;
     private Button archiveMultiToggleBtn;
     private Button archiveImportMancangBtn;
+    private Button archiveAppendMancangBtn;
     private Button archiveImportAlbumBtn;
     private LinearLayout archiveSelectBar;
     private TextView archiveSelectInfoTv;
@@ -226,9 +233,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private final LinkedHashSet<Long> archiveSelectedIds = new LinkedHashSet<>();
     private File pendingArchiveSaveFile;
     private List<File> pendingArchiveTreeFiles;
-    private int pendingArchiveTreeTask = 0;
     private String pendingMancangRequestId;
     private String pendingMancangArchiveName;
+    private int pendingMancangKind = MANCANG_KIND_NONE;
 
     private final SelectionManager selection = new SelectionManager();
     private List<ImageItem> viewItems = new ArrayList<>();
@@ -277,6 +284,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         if (savedInstanceState != null) {
             pendingMancangRequestId = savedInstanceState.getString(STATE_MANCANG_REQ);
             pendingMancangArchiveName = savedInstanceState.getString(STATE_MANCANG_NAME);
+            pendingMancangKind = savedInstanceState.getInt(STATE_MANCANG_KIND, MANCANG_KIND_NONE);
         }
         getWindow().setStatusBarColor(Color.parseColor("#111111"));
         getWindow().setNavigationBarColor(Color.parseColor("#111111"));
@@ -601,25 +609,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             }
         }, 1800);
 
-        // 若用户刚在系统弹窗中允许“读取应用列表”导致应用被重启，自动继续打开漫藏
-        try {
-            SharedPreferences sp = getSharedPreferences(MANCANG_OPEN_PREFS, MODE_PRIVATE);
-            long pendingAt = sp.getLong(KEY_PENDING_OPEN_MANCANG, 0L);
-            sp.edit().remove(KEY_PENDING_OPEN_MANCANG).apply();
-            if (pendingAt > 0L && System.currentTimeMillis() - pendingAt < 90000L) {
-                mainHandler.postDelayed(new Runnable() {
-                    @Override
-                    public void run() {
-                        openMancangApp();
-                    }
-                }, 500);
-            }
-        } catch (Throwable ignored) {
-        }
+        // v1.9.0 起「导入漫藏 / 追加章节」都走显式组件，不需要读取应用列表授权或自动续开。
     }
-
-    private static final String MANCANG_OPEN_PREFS = "mancang_open_prefs";
-    private static final String KEY_PENDING_OPEN_MANCANG = "pending_open_mancang";
 
     private Button scrollBtn;
     private Button downloadTaskBtn;
@@ -1169,7 +1160,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         container.addView(dlPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
-    // ==================== 软件内压缩包面板（v1.5.0；v1.7.0 增加导入漫藏；v1.8.0 顶部三入口：多选开关 / 导入漫藏 / 导入相册） ====================
+    // ==================== 软件内压缩包面板（v1.5.0；v1.7.0 导入漫藏 V1；v1.8.0 统一入口 + 单选/多选；v1.9.0 顶部四入口：多选开关 / 导入漫藏 / 追加章节 / 导入相册） ====================
 
     private static class ArchiveHolder {
         TextView title;
@@ -1209,19 +1200,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         addHeaderBtn(header, closeBtn);
         archivePanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        TextView hint = mkLabel("ZIP 默认保存在软件内，不占相册；勾选「多选」后点「导入漫藏」或「导入相册」可批量处理（不勾选默认单选）；点条目可分享或删除。", 0xFF8E8E93, 11);
+        TextView hint = mkLabel("「导入漫藏」单话导入 / 插入（可新建漫画）；「追加章节」追加到已有作品末尾（单个或勾选多选批量）；「导入相册」另存 ZIP；点条目可分享或删除。", 0xFF8E8E93, 11);
         hint.setPadding(dp(12), dp(6), dp(12), dp(6));
         hint.setBackgroundColor(0xFF18181A);
         archivePanel.addView(hint, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        // 顶部三个入口（v1.8.0）：多选开关（默认关=单选）+ 导入漫藏 + 导入相册
+        // 顶部四个入口（v1.8.0 三入口；v1.9.0 增加「追加章节」V2）：多选开关（默认关=单选）+ 导入漫藏(V1) + 追加章节(V2) + 导入相册
         archiveActionBar = new LinearLayout(this);
         archiveActionBar.setOrientation(LinearLayout.HORIZONTAL);
-        archiveActionBar.setPadding(dp(10), dp(6), dp(10), dp(4));
+        archiveActionBar.setPadding(dp(8), dp(6), dp(8), dp(4));
 
         archiveMultiToggleBtn = mkBtn("☐ 多选");
-        archiveMultiToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        archiveMultiToggleBtn.setPadding(dp(4), dp(9), dp(4), dp(9));
+        archiveMultiToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        archiveMultiToggleBtn.setPadding(dp(2), dp(9), dp(2), dp(9));
         archiveMultiToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -1229,14 +1220,14 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 refreshArchiveActionBar();
             }
         });
-        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(0, WRAP, 0.9f);
-        mtLp.leftMargin = dp(2);
-        mtLp.rightMargin = dp(3);
+        LinearLayout.LayoutParams mtLp = new LinearLayout.LayoutParams(0, WRAP, 0.82f);
+        mtLp.leftMargin = dp(1);
+        mtLp.rightMargin = dp(2);
         archiveActionBar.addView(archiveMultiToggleBtn, mtLp);
 
         archiveImportMancangBtn = mkBtn("导入漫藏");
-        archiveImportMancangBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        archiveImportMancangBtn.setPadding(dp(4), dp(9), dp(4), dp(9));
+        archiveImportMancangBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        archiveImportMancangBtn.setPadding(dp(2), dp(9), dp(2), dp(9));
         GradientDrawable mancangBg = new GradientDrawable();
         mancangBg.setColor(0xFF2D5B8C);
         mancangBg.setCornerRadius(dp(8));
@@ -1244,17 +1235,39 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         archiveImportMancangBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (archiveMultiEnabled) {
+                    toast("「导入漫藏」仅支持单个压缩包；批量追加请点「追加章节」");
+                    return;
+                }
                 startArchiveSelectionMode(ARCHIVE_ACTION_MANCANG);
             }
         });
-        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(0, WRAP, 1.05f);
-        mcLp.leftMargin = dp(3);
-        mcLp.rightMargin = dp(3);
+        LinearLayout.LayoutParams mcLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        mcLp.leftMargin = dp(2);
+        mcLp.rightMargin = dp(2);
         archiveActionBar.addView(archiveImportMancangBtn, mcLp);
 
+        archiveAppendMancangBtn = mkBtn("追加章节");
+        archiveAppendMancangBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        archiveAppendMancangBtn.setPadding(dp(2), dp(9), dp(2), dp(9));
+        GradientDrawable appendBg = new GradientDrawable();
+        appendBg.setColor(0xFF2D5B8C);
+        appendBg.setCornerRadius(dp(8));
+        archiveAppendMancangBtn.setBackground(appendBg);
+        archiveAppendMancangBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startArchiveSelectionMode(ARCHIVE_ACTION_MANCANG_V2);
+            }
+        });
+        LinearLayout.LayoutParams acLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        acLp.leftMargin = dp(2);
+        acLp.rightMargin = dp(2);
+        archiveActionBar.addView(archiveAppendMancangBtn, acLp);
+
         archiveImportAlbumBtn = mkBtn("导入相册");
-        archiveImportAlbumBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        archiveImportAlbumBtn.setPadding(dp(4), dp(9), dp(4), dp(9));
+        archiveImportAlbumBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        archiveImportAlbumBtn.setPadding(dp(2), dp(9), dp(2), dp(9));
         GradientDrawable albumBg = new GradientDrawable();
         albumBg.setColor(0xFF2D5B8C);
         albumBg.setCornerRadius(dp(8));
@@ -1265,9 +1278,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 startArchiveSelectionMode(ARCHIVE_ACTION_SAVE);
             }
         });
-        LinearLayout.LayoutParams alLp = new LinearLayout.LayoutParams(0, WRAP, 1.05f);
-        alLp.leftMargin = dp(3);
-        alLp.rightMargin = dp(2);
+        LinearLayout.LayoutParams alLp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        alLp.leftMargin = dp(2);
+        alLp.rightMargin = dp(1);
         archiveActionBar.addView(archiveImportAlbumBtn, alLp);
 
         archivePanel.addView(archiveActionBar, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -1472,6 +1485,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             toast("还没有软件内压缩包");
             return;
         }
+        if (action == ARCHIVE_ACTION_MANCANG && archiveMultiEnabled) {
+            toast("「导入漫藏」仅支持单个压缩包；批量追加请点「追加章节」");
+            return;
+        }
         enterArchiveSelectionMode(action, archiveMultiEnabled);
     }
 
@@ -1523,10 +1540,22 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private void updateArchiveSelectionUi() {
         if (archiveSelectInfoTv == null || archiveSelectCountTv == null || archiveSelectConfirmBtn == null) return;
         int n = archiveSelectedIds.size();
-        archiveSelectInfoTv.setText(archiveSelectionMulti ? "多选模式：点条目勾选 / 取消" : "单选模式：点条目选中 1 个压缩包");
+        boolean append = archiveActionMode == ARCHIVE_ACTION_MANCANG_V2;
         boolean mancang = archiveActionMode == ARCHIVE_ACTION_MANCANG;
-        archiveSelectCountTv.setText((mancang ? "导入漫藏" : "导入相册") + " · 已选 " + n + " 个");
-        archiveSelectConfirmBtn.setText(mancang ? "确认导入漫藏" : "确认导入相册");
+        if (archiveSelectionMulti) {
+            archiveSelectInfoTv.setText(append
+                    ? "多选模式：点条目勾选 / 取消（按勾选顺序追加）"
+                    : "多选模式：点条目勾选 / 取消");
+        } else {
+            archiveSelectInfoTv.setText("单选模式：点条目选中 1 个压缩包");
+        }
+        if (append) {
+            archiveSelectCountTv.setText("追加章节 · 已选 " + n + " 个");
+            archiveSelectConfirmBtn.setText("确认追加章节");
+        } else {
+            archiveSelectCountTv.setText((mancang ? "导入漫藏" : "导入相册") + " · 已选 " + n + " 个");
+            archiveSelectConfirmBtn.setText(mancang ? "确认导入漫藏" : "确认导入相册");
+        }
         boolean enabled = n > 0;
         archiveSelectConfirmBtn.setEnabled(enabled);
         archiveSelectConfirmBtn.setAlpha(enabled ? 1f : 0.4f);
@@ -1534,19 +1563,37 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void confirmArchiveSelection() {
         if (!archiveSelecting || archiveAdapter == null) return;
+        // 按勾选顺序收集：批量追加到漫藏时，ClipData 顺序即预览初始章节顺序。
         List<DownloadStore.Batch> chosen = new ArrayList<>();
-        for (int i = 0; i < archiveAdapter.getCount(); i++) {
-            DownloadStore.Batch b = archiveAdapter.getItem(i);
-            if (b != null && archiveSelectedIds.contains(b.id)) chosen.add(b);
+        for (Long id : archiveSelectedIds) {
+            for (int i = 0; i < archiveAdapter.getCount(); i++) {
+                DownloadStore.Batch b = archiveAdapter.getItem(i);
+                if (b != null && b.id == id.longValue()) {
+                    chosen.add(b);
+                    break;
+                }
+            }
         }
         if (chosen.isEmpty()) {
             toast("请先选择压缩包");
             return;
         }
         List<File> files = new ArrayList<>();
+        String missingName = null;
         for (DownloadStore.Batch b : chosen) {
             File f = ZipExportController.localFile(this, b.destUri);
-            if (f != null && f.isFile() && f.length() > 0) files.add(f);
+            if (f != null && f.isFile() && f.length() > 0) {
+                files.add(f);
+            } else {
+                missingName = (b.baseName != null && !b.baseName.trim().isEmpty())
+                        ? b.baseName + ".zip" : "某个压缩包";
+                break;
+            }
+        }
+        if (missingName != null) {
+            toast(missingName + " 已不存在，请重新选择");
+            reloadArchives();
+            return;
         }
         if (files.isEmpty()) {
             toast("压缩包已不存在");
@@ -1556,27 +1603,138 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         int action = archiveActionMode;
         boolean multi = archiveSelectionMulti;
-        if (!multi) {
-            DownloadStore.Batch b = chosen.get(0);
-            exitArchiveSelectionMode();
-            if (action == ARCHIVE_ACTION_MANCANG) sendArchiveToMancang(b);
-            else saveArchiveToSystem(b);
+        if (action == ARCHIVE_ACTION_MANCANG && files.size() > 1) {
+            toast("「导入漫藏」仅支持单个压缩包；批量追加请点「追加章节」");
+            return;
+        }
+        if (action == ARCHIVE_ACTION_MANCANG_V2 && files.size() > MancangV2.MAX_ARCHIVES) {
+            toast("一次最多追加 " + MancangV2.MAX_ARCHIVES + " 个压缩包，请减少选择后重试");
             return;
         }
         exitArchiveSelectionMode();
         if (action == ARCHIVE_ACTION_MANCANG) {
-            toast("请选择保存单话 ZIP 的可见文件夹（不合并，每个 ZIP 保持一话）");
-            startArchiveTreePicker(files, ARCHIVE_TREE_MANCANG_APPEND);
-        } else {
-            startArchiveTreePicker(files, ARCHIVE_TREE_SAVE_MULTI);
+            sendArchiveToMancang(chosen.get(0));
+            return;
+        }
+        if (action == ARCHIVE_ACTION_MANCANG_V2) {
+            showMancangAppendBookDialog(files);
+            return;
+        }
+        if (!multi) {
+            saveArchiveToSystem(chosen.get(0));
+            return;
+        }
+        startArchiveTreePicker(files);
+    }
+
+    // ==================== 漫藏 V2 批量追加章节（v1.9.0） ====================
+
+    /** 追加前输入目标已有作品书名（BOOK_TITLE 必填，仅搜索已有作品，不会新建）。 */
+    private void showMancangAppendBookDialog(final List<File> files) {
+        if (isFinishing() || files == null || files.isEmpty()) return;
+        final int n = files.size();
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        input.setTextColor(Color.WHITE);
+        input.setHintTextColor(0xFF8E8E93);
+        input.setHint("例如：星空之下");
+        input.setInputType(InputType.TYPE_CLASS_TEXT);
+        input.setPadding(dp(20), dp(12), dp(20), dp(12));
+
+        String msg = "将把选中的 " + n + " 个压缩包追加到漫藏中一本已有作品的末尾。\n"
+                + "请输入目标漫画书名（与漫藏书库里的书名一致；找不到完全同名时会进入漫藏选书页，不会新建作品）。\n"
+                + "在漫藏预览页确认并点「开始导入」后才会写入书库。";
+        final AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("追加 " + n + " 章到已有作品")
+                .setMessage(msg)
+                .setView(input)
+                .setPositiveButton("打开漫藏追加", null)
+                .setNegativeButton("取消", null)
+                .create();
+        dialog.setOnShowListener(new DialogInterface.OnShowListener() {
+            @Override
+            public void onShow(DialogInterface d) {
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
+                        String book = MancangV2.stripControl(input.getText() == null ? "" : input.getText().toString()).trim();
+                        if (book.isEmpty()) {
+                            toast("请输入目标漫画书名");
+                            return;
+                        }
+                        if (book.length() > MancangV2.MAX_TITLE_CHARS) {
+                            toast("书名最多 " + MancangV2.MAX_TITLE_CHARS + " 个字符");
+                            return;
+                        }
+                        hideKeyboard();
+                        dialog.dismiss();
+                        sendArchiveAppendToMancang(files, book);
+                    }
+                });
+            }
+        });
+        dialog.show();
+    }
+
+    /**
+     * 调用漫藏 V2 批量追加接口 APPEND_CHAPTERS_V2（显式组件 + ClipData + BOOK_TITLE + CHAPTER_TITLES + 临时读授权）。
+     * 支持 1 个（单章）到 200 个（批量）软件内 ZIP；Intent.data / Intent.type 必须为空。
+     */
+    private void sendArchiveAppendToMancang(List<File> files, String bookTitle) {
+        if (pendingMancangRequestId != null) {
+            toast("正在等待漫藏返回上一次导入结果");
+            return;
+        }
+        if (files == null || files.isEmpty()) return;
+        if (files.size() > MancangV2.MAX_ARCHIVES) {
+            toast("一次最多追加 " + MancangV2.MAX_ARCHIVES + " 个压缩包");
+            return;
+        }
+        Uri[] uris = new Uri[files.size()];
+        String[] titles = new String[files.size()];
+        for (int i = 0; i < files.size(); i++) {
+            File f = files.get(i);
+            uris[i] = archiveExportUri(f.getName());
+            titles[i] = chapterTitleFromZip(f.getName());
+        }
+        String requestId = UUID.randomUUID().toString();
+        String summaryName = files.size() == 1 ? files.get(0).getName() : "共 " + files.size() + " 个压缩包";
+        try {
+            Intent request = MancangV2.request(MancangV2.PACKAGE, bookTitle, uris, titles, requestId);
+            pendingMancangRequestId = requestId;
+            pendingMancangKind = MANCANG_KIND_V2;
+            pendingMancangArchiveName = summaryName;
+            try {
+                startActivityForResult(request, REQ_MANCANG_APPEND);
+            } catch (ActivityNotFoundException productionMissing) {
+                // 仅安装漫藏调试版时按文档切换到 com.mancang.shelf.debug（其余组件名、Action、字段不变）。
+                Intent debugRequest = MancangV2.request(MancangV2.DEBUG_PACKAGE, bookTitle, uris, titles, requestId);
+                startActivityForResult(debugRequest, REQ_MANCANG_APPEND);
+            }
+        } catch (ActivityNotFoundException e) {
+            clearPendingMancang();
+            toast("未找到漫藏批量追加入口，请将漫藏升级到 3.2.0 或更新版本");
+        } catch (SecurityException e) {
+            clearPendingMancang();
+            toast("无法授权漫藏读取压缩包，请重试");
+        } catch (IllegalArgumentException e) {
+            clearPendingMancang();
+            toast(e.getMessage() == null ? "无法追加：参数无效" : "无法追加：" + e.getMessage());
+        } catch (Throwable e) {
+            clearPendingMancang();
+            toast("无法打开漫藏：" + e.getClass().getSimpleName());
         }
     }
 
-    // 多选导入漫藏：只导出多个单话 ZIP 原样保存，不合并；由用户在漫藏应用内一次多选批量追加多话。
+    private void clearPendingMancang() {
+        pendingMancangRequestId = null;
+        pendingMancangArchiveName = null;
+        pendingMancangKind = MANCANG_KIND_NONE;
+    }
 
-    private void startArchiveTreePicker(List<File> files, int task) {
+    private void startArchiveTreePicker(List<File> files) {
         pendingArchiveTreeFiles = new ArrayList<>(files);
-        pendingArchiveTreeTask = task;
         try {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -1585,16 +1743,13 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             startActivityForResult(i, REQ_ARCHIVE_TREE);
         } catch (Throwable e) {
             pendingArchiveTreeFiles = null;
-            pendingArchiveTreeTask = 0;
             toast("无法打开系统文件夹选择器：" + e.getClass().getSimpleName());
         }
     }
 
     private void handleArchiveTreeResult(int resultCode, Intent data) {
         final List<File> files = pendingArchiveTreeFiles;
-        final int task = pendingArchiveTreeTask;
         pendingArchiveTreeFiles = null;
-        pendingArchiveTreeTask = 0;
         if (resultCode != RESULT_OK || data == null || data.getData() == null) {
             toast("已取消");
             return;
@@ -1609,9 +1764,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
         } catch (Throwable ignored) {
         }
-        toast(task == ARCHIVE_TREE_SAVE_MULTI
-                ? "正在保存 " + files.size() + " 个压缩包…"
-                : "正在导出 " + files.size() + " 个压缩包…");
+        toast("正在保存 " + files.size() + " 个压缩包…");
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -1665,7 +1818,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     @Override
                     public void run() {
                         if (isFinishing()) return;
-                        handleArchiveTreeExportFinished(task, okF, files.size(), failed, folderF);
+                        handleArchiveTreeExportFinished(okF, files.size(), failed, folderF);
                     }
                 });
             }
@@ -1719,141 +1872,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         return "";
     }
 
-    private void handleArchiveTreeExportFinished(int task, int ok, int total, List<String> failed, String folderName) {
+    /** 多选「导入相册」：把多个独立单话 ZIP 原样另存到 SAF 文件夹（不合并）。 */
+    private void handleArchiveTreeExportFinished(int ok, int total, List<String> failed, String folderName) {
         String where = folderName == null || folderName.isEmpty() ? "所选文件夹" : "「" + folderName + "」";
-        if (task == ARCHIVE_TREE_SAVE_MULTI) {
-            if (failed == null || failed.isEmpty()) {
-                toast("已保存 " + ok + " 个压缩包到" + where);
-                return;
-            }
-            StringBuilder sb = new StringBuilder();
-            sb.append("已保存 ").append(ok).append(" 个，").append(failed.size()).append(" 个失败。");
-            sb.append("\n\n失败列表：\n");
-            for (int i = 0; i < failed.size() && i < 12; i++) sb.append("• ").append(failed.get(i)).append("\n");
-            if (failed.size() > 12) sb.append("…\n");
-            showSimpleAlert("保存完成（" + ok + " / " + total + "）", sb.toString().trim());
+        if (failed == null || failed.isEmpty()) {
+            toast("已保存 " + ok + " 个压缩包到" + where);
             return;
         }
-        if (ok == 0) {
-            StringBuilder sb = new StringBuilder("没有文件成功保存到").append(where).append("。");
-            if (failed != null && !failed.isEmpty()) {
-                sb.append("\n\n失败列表：\n");
-                for (int i = 0; i < failed.size() && i < 12; i++) sb.append("• ").append(failed.get(i)).append("\n");
-            }
-            showSimpleAlert("导出失败", sb.toString().trim());
-            return;
-        }
-        StringBuilder msg = new StringBuilder();
-        msg.append("已导出 ").append(ok).append(" 个单话 ZIP 到").append(where).append("（未合并，每个 ZIP 仍是一话）。\n\n");
-        msg.append("漫藏 3.1.0 应用内支持一次导入多话：\n");
-        msg.append("1. 打开漫藏并切到作者模式；若还没有目标漫画，先用「新建漫画」填写书名并保存一本漫画\n");
-        msg.append("2. 进入目标漫画详情页，点右上角「⋮」→「批量追加章节（从文件夹 / ZIP / CBZ）」\n");
-        msg.append("3. 选择「从 ZIP / CBZ 追加章节（可多选）」，一次多选刚才导出的 ").append(ok).append(" 个 ZIP\n");
-        msg.append("4. 在预览中核对书名、话名、顺序及重复提示后开始导入\n\n");
-        msg.append("漫藏应用内批量导入没有回执，导入结果以漫藏预览和书库为准。");
-        if (failed != null && !failed.isEmpty()) {
-            msg.append("\n\n以下 ").append(failed.size()).append(" 个文件保存失败：\n");
-            for (int i = 0; i < failed.size() && i < 8; i++) msg.append("• ").append(failed.get(i)).append("\n");
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("已导出 " + ok + " 个单话 ZIP")
-                .setMessage(msg.toString().trim())
-                .setPositiveButton("打开漫藏", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        openMancangApp();
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
-    }
-
-    private void openMancangApp() {
-        String[] pkgs = new String[]{MancangV1.PACKAGE, MancangV1.DEBUG_PACKAGE};
-        for (String pkg : pkgs) {
-            try {
-                // 显式组件 + 主入口 Action/Category，不查询应用列表（部分系统隐私策略会拦截查询）
-                Intent launch = new Intent(Intent.ACTION_MAIN);
-                launch.addCategory(Intent.CATEGORY_LAUNCHER);
-                launch.setClassName(pkg, pkg + ".MainActivity");
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                startActivity(launch);
-                return;
-            } catch (Throwable e) {
-                try {
-                    android.util.Log.w("WebImageGrab", "openMancangApp " + pkg + " failed", e);
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-        // 部分系统（如联想）默认禁止读取应用列表，显式启动也会被拦截；
-        // 调用 getLaunchIntentForPackage 触发系统“读取应用列表”授权弹窗，授权后重启会自动继续打开。
-        boolean installed = false;
-        boolean queryBlocked = false;
-        for (String pkg : pkgs) {
-            try {
-                if (getPackageManager().getPackageInfo(pkg, 0) != null) installed = true;
-            } catch (android.content.pm.PackageManager.NameNotFoundException ignored) {
-            } catch (Throwable t) {
-                queryBlocked = true;
-            }
-        }
-        if (installed) {
-            try {
-                SharedPreferences sp = getSharedPreferences(MANCANG_OPEN_PREFS, MODE_PRIVATE);
-                sp.edit().putLong(KEY_PENDING_OPEN_MANCANG, System.currentTimeMillis()).apply();
-            } catch (Throwable ignored) {
-            }
-            for (String pkg : pkgs) {
-                try {
-                    Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
-                    if (launch != null) {
-                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
-                        startActivity(launch);
-                        getSharedPreferences(MANCANG_OPEN_PREFS, MODE_PRIVATE)
-                                .edit().remove(KEY_PENDING_OPEN_MANCANG).apply();
-                        return;
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-            showMancangPermissionHelp();
-        } else if (queryBlocked) {
-            toast("无法打开漫藏：请在系统设置中允许读取应用列表后重试");
-        } else {
-            toast("未找到漫藏，请先安装漫藏 3.1.0 及以上");
-        }
-    }
-
-    private void showMancangPermissionHelp() {
-        if (isFinishing()) return;
-        new AlertDialog.Builder(this)
-                .setTitle("需要允许读取应用列表")
-                .setMessage("联想等系统默认禁止应用读取应用列表，导致无法直接打开漫藏。\n\n"
-                        + "请到：设置 → 隐私保护 → 权限管理 → 读取应用列表 → 网页抓图 → 选择「允许」。\n"
-                        + "授权后返回本应用，再点一次「打开漫藏」即可。\n\n"
-                        + "首次安装后点「打开漫藏」时若弹出系统授权窗口，直接点「允许」后会自动打开漫藏。")
-                .setPositiveButton("打开隐私保护设置", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        try {
-                            Intent i = new Intent("android.settings.PRIVACY_SETTINGS");
-                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(i);
-                        } catch (Throwable e) {
-                            try {
-                                Intent i = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
-                                i.setData(Uri.parse("package:" + getPackageName()));
-                                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                                startActivity(i);
-                            } catch (Throwable ignored) {
-                                toast("请手动打开系统设置 → 隐私保护 → 权限管理 → 读取应用列表");
-                            }
-                        }
-                    }
-                })
-                .setNegativeButton("关闭", null)
-                .show();
+        StringBuilder sb = new StringBuilder();
+        sb.append("已保存 ").append(ok).append(" 个，").append(failed.size()).append(" 个失败。");
+        sb.append("\n\n失败列表：\n");
+        for (int i = 0; i < failed.size() && i < 12; i++) sb.append("• ").append(failed.get(i)).append("\n");
+        if (failed.size() > 12) sb.append("…\n");
+        showSimpleAlert("保存完成（" + ok + " / " + total + "）", sb.toString().trim());
     }
 
     private void showSimpleAlert(String title, String message) {
@@ -1985,6 +2016,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             Intent request = MancangV1.request(MancangV1.PACKAGE, uri, requestId, null, chapter);
             pendingMancangRequestId = requestId;
             pendingMancangArchiveName = f.getName();
+            pendingMancangKind = MANCANG_KIND_V1;
             try {
                 startActivityForResult(request, REQ_MANCANG_IMPORT);
             } catch (ActivityNotFoundException productionMissing) {
@@ -1993,20 +2025,16 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 startActivityForResult(debugRequest, REQ_MANCANG_IMPORT);
             }
         } catch (ActivityNotFoundException e) {
-            pendingMancangRequestId = null;
-            pendingMancangArchiveName = null;
+            clearPendingMancang();
             toast("未找到漫藏 3.0 导入入口，请安装或升级漫藏");
         } catch (SecurityException e) {
-            pendingMancangRequestId = null;
-            pendingMancangArchiveName = null;
+            clearPendingMancang();
             toast("无法授权漫藏读取压缩包，请重试");
         } catch (IllegalArgumentException e) {
-            pendingMancangRequestId = null;
-            pendingMancangArchiveName = null;
+            clearPendingMancang();
             toast("压缩包地址无效，无法导入漫藏");
         } catch (Throwable e) {
-            pendingMancangRequestId = null;
-            pendingMancangArchiveName = null;
+            clearPendingMancang();
             toast("无法打开漫藏：" + e.getClass().getSimpleName());
         }
     }
@@ -2023,8 +2051,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private void handleMancangImportResult(int resultCode, Intent data) {
         String expectedId = pendingMancangRequestId;
         String archiveName = pendingMancangArchiveName;
-        pendingMancangRequestId = null;
-        pendingMancangArchiveName = null;
+        clearPendingMancang();
         MancangV1.Reply reply = MancangV1.readReply(resultCode, data, expectedId);
         if (reply == null) {
             toast("漫藏导入结果未确认，请在漫藏中核对" + (archiveName == null ? "" : "：" + archiveName));
@@ -2049,6 +2076,56 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             toast("漫藏导入失败，请检查压缩包内容");
         } else {
             toast("漫藏导入结果未确认，请在漫藏中核对");
+        }
+    }
+
+    /** 处理漫藏 V2 批量追加回执（v1.9.0）：严格校验结果码、状态、计数与 REQUEST_ID，未确认时不自动重试。 */
+    private void handleMancangAppendResult(int resultCode, Intent data) {
+        String expectedId = pendingMancangRequestId;
+        String summary = pendingMancangArchiveName;
+        clearPendingMancang();
+        MancangV2.Reply reply = MancangV2.readReply(resultCode, data, expectedId);
+        if (reply == null) {
+            String msg = "没有收到漫藏返回的可信追加结果（请求可能被系统中断，或在漫藏预览 / 结果页未正常返回）。\n\n";
+            if (summary != null && !summary.isEmpty()) msg += "本次压缩包：" + summary + "\n\n";
+            msg += "请先回到漫藏核对目标作品末尾是否出现了本次章节；确认没有写入后再手动重试，不要直接重复发送同一批文件。";
+            showSimpleAlert("追加结果未确认", msg);
+            return;
+        }
+        String status = reply.status;
+        String message = reply.message == null ? "" : reply.message.trim();
+        String tail = message.isEmpty() ? "" : "\n\n漫藏提示：" + message;
+        if ("imported".equals(status)) {
+            StringBuilder sb = new StringBuilder();
+            sb.append("新增 ").append(reply.chapterCount).append(" 话 · ").append(reply.imageCount).append(" 张图片");
+            if (reply.skippedChapters > 0) {
+                sb.append("\n跳过与现有章节内容完全相同的章节 ").append(reply.skippedChapters).append(" 话");
+            }
+            sb.append(tail);
+            showSimpleAlert("已追加到漫藏", sb.toString());
+        } else if ("duplicate".equals(status)) {
+            String msg = "所选章节均与目标作品现有章节内容完全相同，全部跳过，未新增章节。\n\n跳过重复章节 "
+                    + reply.skippedChapters + " 话。" + tail;
+            showSimpleAlert("章节已存在，未重复追加", msg);
+        } else if ("cancelled".equals(status)) {
+            toast("已取消追加章节");
+        } else if ("invalid_input".equals(status)) {
+            showSimpleAlert("漫藏无法追加这些压缩包",
+                    message.isEmpty() ? "请确认压缩包是有效的单话 ZIP / CBZ，且目标书名无误；一次最多 200 个。" : message);
+        } else if ("busy".equals(status)) {
+            showSimpleAlert("漫藏正忙",
+                    message.isEmpty() ? "已有另一份外部导入正在处理，请等它完成后再重新发起追加。" : message);
+        } else if ("permission_denied".equals(status)) {
+            showSimpleAlert("漫藏没有读取权限",
+                    message.isEmpty() ? "请回到本应用重新发起追加，以重新授权读取压缩包。" : message);
+        } else if ("insufficient_space".equals(status)) {
+            showSimpleAlert("存储空间不足",
+                    message.isEmpty() ? "请清理设备存储空间后在漫藏重试。" : message);
+        } else if ("failed".equals(status)) {
+            showSimpleAlert("漫藏追加失败",
+                    message.isEmpty() ? "压缩包未写入，请检查文件后在漫藏重试。" : message);
+        } else {
+            showSimpleAlert("追加结果未确认", "没有收到可识别的漫藏回执，请回到漫藏核对书库后再决定是否重试。");
         }
     }
 
@@ -4534,6 +4611,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         if (pendingMancangRequestId != null) {
             outState.putString(STATE_MANCANG_REQ, pendingMancangRequestId);
             outState.putString(STATE_MANCANG_NAME, pendingMancangArchiveName);
+            outState.putInt(STATE_MANCANG_KIND, pendingMancangKind);
         }
     }
 
@@ -4542,6 +4620,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_MANCANG_IMPORT) {
             handleMancangImportResult(resultCode, data);
+            return;
+        }
+        if (requestCode == REQ_MANCANG_APPEND) {
+            handleMancangAppendResult(resultCode, data);
             return;
         }
         if (requestCode == REQ_ARCHIVE_SAVE) {

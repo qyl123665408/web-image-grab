@@ -1,14 +1,14 @@
 # 网页抓图（WebImageGrab）
 
-安卓手机 / 安卓平板上的网页图片批量抓取工具：内置浏览器打开网页，一键列出本页所有图片，自由排序、批量勾选、自定义命名，再按需「批量保存到相册」或「打包 ZIP」（默认先存软件内，也可选直接保存到相册/系统）。软件内压缩包面板提供「多选 / 导入漫藏 / 导入相册」三个入口：默认单选可把单个 ZIP 直接送入漫藏 V1 单话导入；打开多选后导入漫藏会把多个单话 ZIP 原样导出到可见文件夹（不合并），再引导到漫藏 3.1.0 应用内一次多选批量追加多话；多选导入相册可把多个 ZIP 一次另存到所选文件夹。纯本地运行，不上传任何数据；零第三方依赖，只用了 Android 框架自带 API。
+安卓手机 / 安卓平板上的网页图片批量抓取工具：内置浏览器打开网页，一键列出本页所有图片，自由排序、批量勾选、自定义命名，再按需「批量保存到相册」或「打包 ZIP」（默认先存软件内，也可选直接保存到相册/系统）。软件内压缩包面板提供「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口：默认单选可把单个 ZIP 送入漫藏 V1 单话导入（可新建漫画或插入任意位置），或点「追加章节」输入书名后调用漫藏 V2 接口追加到已有作品末尾；开启多选后「追加章节」可按勾选顺序把多个 ZIP 批量追加到同一本已有作品（不合并压缩包），多选「导入相册」可把多个 ZIP 一次另存到所选文件夹。纯本地运行，不上传任何数据；零第三方依赖，只用了 Android 框架自带 API。
 
-> Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. ZIPs stored in the app are managed in the archive panel: `多选` (default off = single) + `导入漫藏` + `导入相册`. Single-select Mancang import uses its V1 single-chapter intent; multi-select Mancang export copies independent single-chapter ZIPs unchanged (never merged) to a visible folder and guides you to batch-append them in Mancang 3.1.0. Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
+> Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. ZIPs stored in the app are managed in the archive panel: `多选` (default off = single) / `导入漫藏` (V1 single-chapter import, insert or create) / `追加章节` (V2 append to an existing book, single or batch in selection order) / `导入相册` (save ZIP copies). Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
 
-**当前版本：v1.8.1**（versionCode 13）
+**当前版本：v1.9.0**（versionCode 14）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.8.1.apk`**（历史版本 `apk/WebImageGrab-v1.8.0.apk`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
+- 最新安装包：**`apk/WebImageGrab-v1.9.0.apk`**（历史版本 `apk/WebImageGrab-v1.8.1.apk`、`v1.8.0`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
 - 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 140.5 KB（143897 字节）。
 
@@ -45,16 +45,15 @@
   - **保存到相册**：弹窗自定义名称（默认网页标题）、起始编号与文件名预览，按确认后的顺序保存为 `名称_001.jpg` 等独立文件到 `Pictures/WebImageCatcher`；遇到同名文件会提示更改名称或自动为整批名称追加编号，绝不覆盖；
   - **打包 ZIP**：默认「存到软件内（推荐）」，打包到应用私有目录 `files/exports/`，不写入相册、不新增权限；也可在命名弹窗选「直接保存到相册/系统…」继续走系统文件选择器另存。按确认顺序流式打包（UTF-8 中文文件名，Android / Windows 均可正常解压）；同名时自动追加 `_2`、`_3`，不覆盖旧包；取消或失败自动清理暂存文件与未完成压缩包。
   - 两种方式都只搬运原始字节，不缩放、不重新编码；支持 JPG / PNG / WebP / GIF / BMP / AVIF / SVG 等原始扩展名。
-- **软件内压缩包（v1.5.0；v1.7.0 增加导入漫藏；v1.8.0 顶部三入口 + 单选 / 多选）**：
+- **软件内压缩包（v1.5.0；v1.7.0 增加 V1 导入漫藏；v1.8.0 顶部统一入口 + 单选 / 多选；v1.9.0 增加 V2 追加章节）**：
   - 底部「压缩包」入口，列出保存在软件内的 ZIP：文件名、图片数量、大小、打包时间；v1.8.1 修复条目较多时向下滑动被后台刷新弹回顶部的问题（数据未变不重绘、滚动中暂停刷新、刷新后保持当前可见位置）；
-  - 面板顶部横向三按钮：**`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `导入相册`**；每次打开面板、关闭面板或退出选择模式后「多选」都回到默认关闭（单选）；点条目仍可「分享给其他应用」或「删除软件内压缩包」（删除不影响已导出的文件）；
-  - **单选（默认，未勾选多选）**：
-    - `导入漫藏`：只选 1 个压缩包 → 按漫藏 V1 单话导入协议（`com.mancang.shelf.action.IMPORT_CHAPTER_V1`）用显式 Intent + `ClipData` 把软件内 ZIP 的 `content://com.doubao.imagegrab.files/exports/<文件名>` 临时授权送入漫藏确认页；成功后按回执提示实际导入张数，取消 / 重复 / 格式不符 / 权限不足 / 空间不足 / 忙碌 / 失败 / 结果未确认均有对应提示；兼容正式版 `com.mancang.shelf` 与调试版 `com.mancang.shelf.debug`；
-    - `导入相册`：只选 1 个压缩包 → 打开系统文件选择器 `ACTION_CREATE_DOCUMENT` 另存到相册 / 下载目录等可见位置；
-  - **多选（点「☐ 多选」变蓝色「☑ 多选」后）**：
-    - `导入漫藏`：可勾选多个压缩包 → 选择保存位置（SAF 文件夹选择器）→ 把所选 ZIP **原样逐个复制为独立单话 ZIP，绝不合并、不改名包内结构、不重新压缩**；同名自动追加 `_2`、`_3` 不覆盖；导出完成后弹窗说明「已导出 N 个单话 ZIP 到「文件夹」（未合并，每个 ZIP 仍是一话）」，并给出漫藏 3.1.0 应用内一次导入多话的步骤（作者模式 → 目标漫画详情「⋮」→「批量追加章节（从文件夹 / ZIP / CBZ）」→「从 ZIP / CBZ 追加章节（可多选）」→ 多选刚导出的 ZIP → 预览核对后导入；还没有目标漫画时先用「新建漫画」建一本）。弹窗带「打开漫藏」按钮可直接启动漫藏；联想等系统可能限制读取应用列表，首次会提示到「设置 → 隐私保护 → 权限管理 → 读取应用列表 → 网页抓图 → 允许」，授权后返回再点即可；
-    - `导入相册`：可勾选多个压缩包 → 选择保存文件夹 → 逐个另存为独立 ZIP（同名 `_2`、`_3` 避让），全部成功提示「已保存 N 个压缩包到「文件夹」」，部分失败会列出失败文件名；
-  - 多选 `导入漫藏` 为什么不直接一次送进漫藏：漫藏 3.1.0 的外部 V1 接口仍只接收一个单话 ZIP，系统分享也只收单文件；「一次导入多话」的入口在漫藏应用内（详情页批量追加章节，可多选 ZIP / CBZ）。本软件不伪造多包回执，导出后由漫藏应用内完成批量导入，结果以漫藏预览与书库为准；
+  - 面板顶部横向四按钮：**`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `追加章节` / `导入相册`**；每次打开面板、关闭面板或退出选择模式后「多选」都回到默认关闭（单选）；点条目仍可「分享给其他应用」或「删除软件内压缩包」（删除不影响已导出的文件）；
+  - **`导入漫藏`（V1，仅单选）**：只选 1 个压缩包 → 按漫藏 V1 单话导入协议（`com.mancang.shelf.action.IMPORT_CHAPTER_V1`）用显式 Intent + `ClipData` 把软件内 ZIP 的 `content://com.doubao.imagegrab.files/exports/<文件名>` 临时授权送入漫藏确认页，可在漫藏里新建漫画或插入已有漫画任意位置；成功后按回执提示实际导入张数，取消 / 重复 / 格式不符 / 权限不足 / 空间不足 / 忙碌 / 失败 / 结果未确认均有对应提示；兼容正式版 `com.mancang.shelf` 与调试版 `com.mancang.shelf.debug`；开启「多选」时点它只提示改用「追加章节」，不会再把多个 ZIP 导出到文件夹；
+  - **`追加章节`（V2，漫藏 3.2.0+）**：不需要打开「多选」也有单章能力——未开多选 = 单选 1 个 ZIP 追加 1 话；开启「多选」= 逐条勾选多个 ZIP，**按勾选顺序**批量追加为多话到**同一本已有作品**末尾（不合并 ZIP，每个 ZIP 仍是一话）；不需要先把 ZIP 导出到文件夹；
+    - 选中压缩包后弹出书名输入框（必填、最多 200 字符，输入首尾空白/控制字符自动清理），输入漫藏里已有的目标漫画书名 → 点「打开漫藏追加」；漫藏只按书名搜索已有作品，**不会新建漫画**（新建请用「导入漫藏」V1）；
+    - 协议：Action `com.mancang.shelf.action.APPEND_CHAPTERS_V2`，显式组件 `com.mancang.shelf.ExternalBatchAppendActivity`；`Intent.data` / `Intent.type` 为空；文件全部放 `ClipData`（`ClipData.newRawUri` + addItem）并带 `FLAG_GRANT_READ_URI_PERMISSION`，最多 200 个 `content://` Uri；话名取 ZIP 文件名去扩展名随 `CHAPTER_TITLES` 发送，并附唯一 `REQUEST_ID`；
+    - 回执严格校验 `REQUEST_ID` 与状态/计数后弹窗显示：已追加（新增 X 话 · Y 张图片，部分重复时附跳过 Z 话）、章节已存在未重复追加（跳过重复章节 Z 话）、取消 toast；`invalid_input` / `busy` / `permission_denied` / `insufficient_space` / `failed`、回执缺失或编号不符统一按「追加结果未确认」提示回漫藏核对且不自动重试；仅安装调试版漫藏时自动改用 `com.mancang.shelf.debug`；
+  - **`导入相册`**：单选 = 选 1 个压缩包 → 系统文件选择器 `ACTION_CREATE_DOCUMENT` 另存；开启多选 = 勾选多个 → 选文件夹后逐个另存为独立 ZIP（同名 `_2`、`_3` 避让），全部成功提示「已保存 N 个压缩包到「文件夹」」，部分失败列出失败文件名；
   - 只读共享能力：其他应用通过 `content://com.doubao.imagegrab.files/exports/<文件名>`（临时 URI 授权）读取软件内 ZIP；后续可继续扩展图片与 ZIP 的对外导出协议。
 - **下载任务面板**：底部「下载任务」入口，`[相册]` / `[ZIP]` 类型标识，当前批次进度、每张图片的大小或失败原因；顶部汇总其他进行中 / 待处理任务；支持「仅重试失败项」「继续导出」「重试打包」「取消任务」「查看已完成」「历史批次」。
 - **可靠的批量下载与 ZIP 导出**：
@@ -80,14 +79,14 @@
 4. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。想一次选中连续多张用「首尾连选」点首尾两张；想按原图宽度批量选同一宽度的图片用「按宽度」。
 5. 需要精细调整顺序：点底部「已选排序」→ 拖动 `≡` 或点选后置顶 / 置底 / 倒序。
 6. 点「保存到相册」或「打包 ZIP」→ 填写名称与起始编号、预览文件名；ZIP 可选默认存到软件内，或勾选「直接保存到相册/系统…」→ 开始保存 / 打包。
-7. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过。ZIP 完成后到相册的 `WebImageCatcher` 或底部「压缩包」查看。在「压缩包」面板中：默认不勾「多选」= 单选，选 1 个 ZIP 点「导入漫藏」走漫藏单话确认页，或点「导入相册」另存；先点「多选」变蓝色后，可多选 ZIP 后再点「导入漫藏」把多个独立单话 ZIP 原样导出到所选文件夹，按弹窗指引到漫藏应用内「批量追加章节」一次多选导入多话；多选后点「导入相册」可一次另存多个 ZIP 到所选文件夹。
+7. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过。ZIP 完成后到相册的 `WebImageCatcher` 或底部「压缩包」查看。在「压缩包」面板中：不勾「多选」= 单选，选 1 个 ZIP 可点「导入漫藏」走 V1 单话确认页，点「追加章节」输入已有作品书名后走 V2 追加 1 话，或点「导入相册」另存；点「多选」变蓝色后，可勾选多个 ZIP，点「追加章节」按勾选顺序把多个独立单话 ZIP 批量追加到同一本已有作品末尾（不合并；需漫藏 3.2.0+），点「导入相册」可一次另存多个 ZIP 到所选文件夹。
 
 ## 仓库结构
 
 ```
 apk/
-  WebImageGrab-v1.8.1.apk      最新安装包
-  WebImageGrab-v1.8.0.apk      及更早的历史版本
+  WebImageGrab-v1.9.0.apk      最新安装包
+  WebImageGrab-v1.8.1.apk      及更早的历史版本
 docs/
   软件功能说明.md              面向使用者的功能文档
   代码说明.md                  面向开发者的代码文档
@@ -112,6 +111,7 @@ source/
     WidthGroupController.java 按原图像素宽度分组的状态、进度、重试与旧任务隔离（v1.6.0 新增）
     FlowLayout.java           工具区窄屏自动换行布局（v1.6.0 新增）
     MancangV1.java            漫藏 V1 单话导入协议：Intent 构造与回执校验（v1.7.0 新增）
+    MancangV2.java            漫藏 V2 批量追加章节协议：ClipData 多 URI、书名/话名/REQUEST_ID 与严格回执校验（v1.9.0 新增）
     ArchiveBatchUtil.java     压缩包批量导出文件名避让（_2、_3，绝不覆盖；v1.8.0 新增）
     FileNameGenerator.java    统一命名：清洗名称、_001 编号、自动加宽、扩展名推导
     DownloadController.java   相册任务调度、状态轮询、失败重试、恢复
@@ -139,13 +139,13 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 ```json
 {
-  "versionCode": 13,
-  "versionName": "1.8.1",
+  "versionCode": 14,
+  "versionName": "1.9.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.1.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.8.1.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.9.0.apk"
   ],
   "apkUrl": "……（兼容旧版，等于 apkUrls[0]）",
   "apkUrlFallback": "……（兼容旧版，等于 apkUrls[1]）",
@@ -155,7 +155,7 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 ```
 
 5. `git add / commit / push`。
-6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.8.1`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.8.1.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
+6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.9.0`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.9.0.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
 
 说明：
 
@@ -184,13 +184,14 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运行权限：
 - v1.8.1 仅修复长列表滚动刷新问题，不新增权限、不改数据库、不改任何既有功能；
-- v1.8.0 只新增 manifest `<queries>`（声明两个漫藏包名，Android 11+ 包可见性用，不是权限），用于检测漫藏是否安装、提供「打开漫藏」入口及应用内批量导入引导；部分系统（如联想）另有「读取应用列表」隐私开关，首次点「打开漫藏」时按弹窗指引授权一次即可（设置 → 隐私保护 → 权限管理 → 读取应用列表 → 网页抓图 → 允许）；多选导出与相册另存均走系统文件夹选择器（SAF）临时授权，复制原始 ZIP 字节，不申请存储权限；
+- v1.8.0 只新增 manifest `<queries>`（声明两个漫藏包名，Android 11+ 包可见性用，不是权限），当时用于检测漫藏是否安装并提供「打开漫藏」引导（v1.9.0 已移除「打开漫藏」与读取应用列表授权逻辑，`<queries>` 保留用于查找漫藏 V2 追加入口）；相册另存走系统文件夹选择器（SAF）临时授权，复制原始 ZIP 字节，不申请存储权限；
 - v1.7.0 的「导入漫藏」复用既有只读 Provider `com.doubao.imagegrab.files` 的临时 URI 授权（`ClipData` + `FLAG_GRANT_READ_URI_PERMISSION`），不申请新权限；v1.6.0 的首尾连选与按宽度分组仅在内存中临时计算（原图尺寸探测复用既有缩略图读取通道，不额外申请存储权限）；浏览记录与书签保存在应用私有 SQLite（`browser.db`）；软件内 ZIP 压缩包保存在应用私有目录 `files/exports/`，不占相册；可选另存仍使用系统文件选择器（SAF）授权，分享给其他应用通过只读 Provider 的临时 URI 授权完成。
 
 ## 更新记录
 
+- **v1.9.0**：对接漫藏批量追加章节 V2 接口（漫藏 3.2.0+，`APPEND_CHAPTERS_V2`）——压缩包面板新增「追加章节」入口：未开多选=单选 1 个 ZIP 追加 1 话，开启多选=勾选多个 ZIP 按勾选顺序批量追加到同一本已有作品末尾（不合并，每个 ZIP 一话）；选中后输入目标漫画书名（必填、≤200 字符）直接拉起漫藏 `ExternalBatchAppendActivity` 预览并导入；以 `ClipData` 传递最多 200 个 `content://` Uri，话名取 ZIP 文件名去扩展名；按 `REQUEST_ID` 与状态/计数严格校验回执，区分已追加（新增话数/图片数/跳过重复话数）、章节已存在、取消及 invalid_input / busy / permission_denied / insufficient_space / failed / 结果未确认；「导入漫藏」保留 V1 单话（新建漫画 / 插入任意位置），多选时引导改用「追加章节」；移除 v1.8.0 多选导入漫藏导出文件夹、打开漫藏与读取应用列表授权逻辑；「导入相册」单/多选另存不变；不改数据库、不新增权限。
 - **v1.8.1**：修复内容较多时「我的压缩包」「浏览记录」「书签收藏」列表向下滑动会自动弹回顶部、无法滑到下方内容的问题——压缩包面板不再被每秒一次的后台状态刷新重复重载并强制拉回首位；三个列表统一改为滚动中暂停刷新、滚动停止后再补刷，数据完全未变时跳过重绘，刷新前后记录并恢复首个可见条目位置。不改数据库、不新增权限、不改变任何既有功能。
-- **v1.8.0**：软件内压缩包面板重构为顶部三入口「`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `导入相册`」——未开多选时选 1 个 ZIP：`导入漫藏` 走漫藏 V1 单话确认页（原 v1.7.0 流程不变），`导入相册` 打开系统文件选择器另存；开启多选后可勾选多个 ZIP：`导入漫藏` **不合并压缩包**，而是把 N 个独立单话 ZIP 原样复制到所选可见文件夹（同名 `_2`、`_3` 避让），导出后弹窗说明「未合并，每个 ZIP 仍是一话」并给出漫藏 3.1.0 应用内「批量追加章节 → 从 ZIP / CBZ 追加章节（可多选）」一次导入多话的步骤，附「打开漫藏」按钮（显式主入口；若系统限制读取应用列表会弹出设置指引并可在授权后自动继续打开）；`导入相册` 支持多选一次另存多个 ZIP；条目普通点击菜单精简为「分享给其他应用 / 删除软件内压缩包」；新增 `ArchiveBatchUtil.uniqueName` 文件名避让；数据库与运行权限不变。
+- **v1.8.0**：软件内压缩包面板重构为顶部三入口「`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `导入相册`」——未开多选时选 1 个 ZIP：`导入漫藏` 走漫藏 V1 单话确认页，`导入相册` 打开系统文件选择器另存；开启多选后可勾选多个 ZIP：`导入相册` 支持多选一次另存多个 ZIP；新增 `ArchiveBatchUtil.uniqueName` 文件名避让；数据库与运行权限不变。（v1.9.0 起多选导入漫藏改为通过「追加章节」调用 V2 接口，不再导出文件夹。）
 - **v1.7.0**：软件内压缩包新增「导入漫藏」对接（漫藏 V1 单话导入接口）——压缩包面板每行新增「导入漫藏」按钮，条目菜单同步加入入口；按协议通过显式 Intent + `ClipData` + 临时读权限将软件内 ZIP 的 `content://` 地址交给漫藏 `ExternalImportActivity`（不设置 `Intent.data` / `Intent.type`，不新增权限）；自动以压缩包名（去扩展名）作为建议话名，用户在漫藏确认页选择新建漫画或插入已有漫画；通过 Activity Result 校验请求编号并处理 imported / cancelled / duplicate / invalid_input / permission_denied / insufficient_space / busy / failed 与结果未确认提示；兼容正式版与调试版包名；原有保存、分享、删除、ZIP 打包流程不变。
 - **v1.6.0**：抓图结果新增「首尾连选」与「按宽度」分组全选——首尾连选支持跨屏 / 反向 / 撤销 / 保留已有勾选 / 返回键仅退出连选，起点有标记与提示条，一次操作只记一步撤销；按宽度按原图文件实际像素宽度精确分组（1079 / 1080 / 1920 分开、同宽不同高度同组），未知宽度置底可重试，后台最多 2 个尺寸任务补齐未滚动图片并显示进度，识别中可先关闭面板普通选图再重开续接；宽度面板支持组内查看、全选本组 / 取消本组、首尾连选与撤销，组内视图固定列表，未知组仅逐张勾选；工具区新增 `FlowLayout` 窄屏自动换行，筛选内手输区间改标「输入起止序号」；不新增权限，不改数据库结构，保存顺序与画质规则不变。
 - **v1.5.0**：ZIP 默认保存到软件内，新增「压缩包」面板——底部「压缩包」入口展示软件内 ZIP（文件名、图片数、大小、时间），支持存到相册/系统所选位置、分享给其他应用、删除软件内副本；打包命名弹窗新增「存到软件内（推荐）/ 直接保存到相册/系统…」二选一；软件内同名 ZIP 自动追加 `_2`、`_3` 不覆盖；新增只读共享地址 `content://com.doubao.imagegrab.files/exports/<文件名>`（`application/zip`，`DISPLAY_NAME/SIZE` 查询），为后续外部软件接口预留图片 / ZIP 导出能力；不新增权限。
@@ -212,8 +213,9 @@ v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运�
 - [x] ZIP 默认存到软件内、「压缩包」面板（存相册/分享/删除）、同名避让、只读共享 Provider 预留外部软件接口（v1.5.0）
 - [x] 首尾连选（跨屏 / 反向 / 撤销 / 保留已有勾选）、按原图宽度精确分组全选（后台尺寸识别进度 / 未知重试 / 组内视图）、窄屏工具区自动换行（v1.6.0）
 - [x] 软件内压缩包一键「导入漫藏」：漫藏 V1 显式 Intent + `ClipData` 临时授权、建议话名、完整回执提示（v1.7.0）
-- [x] 压缩包面板顶部「多选 / 导入漫藏 / 导入相册」三入口：默认单选直连漫藏 V1 或另存；多选导入漫藏导出多个独立单话 ZIP（不合并）+ 漫藏 3.1.0 应用内批量追加引导 + 打开漫藏；多选导入相册一次另存多个 ZIP（v1.8.0）
+- [x] 压缩包面板顶部「多选 / 导入漫藏 / 导入相册」三入口：默认单选直连漫藏 V1 或另存；多选导入相册一次另存多个 ZIP（v1.8.0）
 - [x] 修复长列表滑动回弹：「我的压缩包」「浏览记录」「书签收藏」滚动中暂停刷新、数据未变不重绘、刷新后保持可见位置（v1.8.1）
+- [x] 接入漫藏批量追加章节 V2：新增「追加章节」入口（单选=单章、多选=按勾选顺序批量追加到同一本已有作品），书名输入、ClipData 多 URI、REQUEST_ID 与回执严格校验，保留 V1 单话导入与多选导入相册（v1.9.0）
 - [ ] 外部软件接口：图片与 ZIP 的统一导出协议、图片 endpoint / 分享入口扩展（v1.5.0 已预留 ZIP 只读共享地址，v1.7.0 已接入漫藏 ZIP 导入）
 - [ ] 高清候选选择：`srcset` 尺寸/像素密度正确解析（含带逗号 URL）、同组多尺寸默认选最大、长按大图预览
 - [ ] 动态滚动（边滚边收集、三次稳定检测）、增量抓取、扫描结果分批返回

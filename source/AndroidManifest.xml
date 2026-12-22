@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.doubao.imagegrab"
-    android:versionCode="13"
-    android:versionName="1.8.1">
+    android:versionCode="14"
+    android:versionName="1.9.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -10,7 +10,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <!-- Android 11+ 包可见性：用于检测漫藏是否安装、打开漫藏及读取应用列表授权提示（联想等系统可能另行弹窗） -->
+    <!-- Android 11+ 包可见性：用于解析漫藏正式版 / 调试版的显式导入组件（V1 ExternalImportActivity、V2 ExternalBatchAppendActivity） -->
     <queries>
         <package android:name="com.mancang.shelf" />
         <package android:name="com.mancang.shelf.debug" />
