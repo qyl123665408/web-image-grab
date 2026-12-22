@@ -81,8 +81,8 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * 主界面（v1.5.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/排序面板 + 下载任务面板 + 软件内压缩包面板。
- * 模块：ImageScanner / ThumbnailLoader / SelectionManager / FileNameGenerator /
+ * 主界面（v1.6.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板。
+ * 模块：ImageScanner / ThumbnailLoader / WidthGroupController / SelectionManager / FileNameGenerator /
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
  * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager。
  */
@@ -104,13 +104,48 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private GridView grid;
     private TextView countTv;
     private TextView selectedTv;
+    private FlowLayout mainTools;
+    private FlowLayout groupTools;
     private Button sortBtn;
     private Button selectAllBtn;
     private Button invertBtn;
+    private Button rangeSelectBtn;
+    private Button widthGroupBtn;
     private Button filterBtn;
     private Button reorderBtn;
     private Button saveAlbumBtn;
     private Button saveZipBtn;
+    private Button backGroupBtn;
+    private Button groupSelectAllBtn;
+    private Button groupRangeBtn;
+    private LinearLayout selectionHintBar;
+    private TextView selectionHintTv;
+    private Button selectionHintActionBtn;
+    private TextView groupInfoTv;
+    private TextView pickerStatusTv;
+
+    // 首尾连选状态（只属于当前选图面板，关闭/换序/重新抓取时清除）
+    private boolean rangeSelecting = false;
+    private ImageItem rangeStart = null;
+
+    // 按宽度分组面板（v1.6.0）
+    private LinearLayout widthPanel;
+    private TextView widthTitleTv;
+    private TextView widthStatsTv;
+    private TextView widthProgressTv;
+    private ListView widthList;
+    private TextView widthEmptyTv;
+    private TextView widthGlobalSelTv;
+    private Button widthUndoBtn;
+    private WidthGroupAdapter widthAdapter;
+    private final List<WidthGroupController.Group> widthGroups = new ArrayList<>();
+    private WidthGroupController widthController;
+
+    // 宽度组内视图：快照列表在进入时固定，返回分组面板后再合并新识别结果
+    private boolean inGroupView = false;
+    private boolean activeGroupUnknown = false;
+    private int activeGroupWidth = 0;
+    private List<ImageItem> groupViewItems = new ArrayList<>();
 
     // 下载任务面板
     private LinearLayout dlPanel;
@@ -189,6 +224,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         CheckBox cb;
         TextView badge;
         TextView dimTv;
+        View startBorder;
+        TextView startLabel;
     }
 
     private static class TaskHolder {
@@ -413,6 +450,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         buildPickerPanel(container);
         buildBrowserPanels(container);
         buildArchivePanel(container);
+        buildWidthPanel(container);
 
         root.addView(container, new LinearLayout.LayoutParams(MATCH, 0, 1f));
 
@@ -479,6 +517,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         // ---------- 模块初始化 ----------
         thumbs = new ThumbnailLoader(this);
         thumbs.setUserAgent(ua);
+        widthController = new WidthGroupController(thumbs);
+        widthController.setListener(new WidthGroupController.Listener() {
+            @Override
+            public void onWidthGroupsChanged() {
+                if (isFinishing()) return;
+                if (widthPanel != null && widthPanel.getVisibility() == View.VISIBLE) {
+                    refreshWidthPanel();
+                } else {
+                    updatePickerProgressStatus();
+                }
+            }
+        });
 
         scanner = new ImageScanner(this, webView);
         scanner.setListener(this);
@@ -549,17 +599,16 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closeBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                pickerPanel.setVisibility(View.GONE);
+                closePicker();
             }
         });
         addHeaderBtn(header, closeBtn);
 
-        // 第 2 行：[网页顺序▼] [全选] [反选] [筛选▼]
-        LinearLayout tools = new LinearLayout(this);
-        tools.setOrientation(LinearLayout.HORIZONTAL);
-        tools.setGravity(Gravity.CENTER_VERTICAL);
-        tools.setBackgroundColor(Color.parseColor("#1C1C1E"));
-        tools.setPadding(dp(8), dp(4), dp(8), dp(8));
+        // 第 2 行：[排序▼] [全选] [反选] [首尾连选] [按宽度] [筛选▼]（窄屏自动换行）
+        mainTools = new FlowLayout(this);
+        mainTools.setSpacing(0, dp(3));
+        mainTools.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        mainTools.setPadding(dp(8), dp(4), dp(8), dp(6));
 
         sortBtn = mkBtn("网页顺序 ▼");
         sortBtn.setOnClickListener(new View.OnClickListener() {
@@ -568,7 +617,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 showSortMenu();
             }
         });
-        addToolBtn(tools, sortBtn, 0);
+        addToolBtn(mainTools, sortBtn, dp(4));
 
         selectAllBtn = mkBtn("全选");
         selectAllBtn.setOnClickListener(new View.OnClickListener() {
@@ -577,18 +626,37 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 toggleSelectAll();
             }
         });
-        addToolBtn(tools, selectAllBtn, dp(4));
+        addToolBtn(mainTools, selectAllBtn, dp(4));
 
         invertBtn = mkBtn("反选");
         invertBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                clearRangeInteraction();
                 selection.invert();
                 afterSelectionChanged();
                 toast("已反选，当前已选 " + selection.selectedCount() + " 张");
             }
         });
-        addToolBtn(tools, invertBtn, dp(4));
+        addToolBtn(mainTools, invertBtn, dp(4));
+
+        rangeSelectBtn = mkBtn("首尾连选");
+        rangeSelectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onRangeSelectButton();
+            }
+        });
+        addToolBtn(mainTools, rangeSelectBtn, dp(4));
+
+        widthGroupBtn = mkBtn("按宽度");
+        widthGroupBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openWidthPanel();
+            }
+        });
+        addToolBtn(mainTools, widthGroupBtn, dp(4));
 
         filterBtn = mkBtn("筛选 ▼");
         filterBtn.setOnClickListener(new View.OnClickListener() {
@@ -597,7 +665,76 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 showFilterMenu();
             }
         });
-        addToolBtn(tools, filterBtn, 0);
+        addToolBtn(mainTools, filterBtn, 0);
+
+        // 宽度组内工具区：只保留返回分组 / 全选本组(取消本组) / 首尾连选
+        groupTools = new FlowLayout(this);
+        groupTools.setSpacing(0, dp(3));
+        groupTools.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        groupTools.setPadding(dp(8), dp(4), dp(8), dp(6));
+        groupTools.setVisibility(View.GONE);
+
+        backGroupBtn = mkBtn("返回分组");
+        backGroupBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                returnToWidthPanel();
+            }
+        });
+        addToolBtn(groupTools, backGroupBtn, dp(4));
+
+        groupSelectAllBtn = mkBtn("全选本组");
+        groupSelectAllBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onGroupSelectAllClicked();
+            }
+        });
+        addToolBtn(groupTools, groupSelectAllBtn, dp(4));
+
+        groupRangeBtn = mkBtn("首尾连选");
+        groupRangeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onRangeSelectButton();
+            }
+        });
+        addToolBtn(groupTools, groupRangeBtn, 0);
+
+        // 连选/操作提示条（请点第一张、起点提示、本段结果 + 撤销/取消）
+        selectionHintBar = new LinearLayout(this);
+        selectionHintBar.setOrientation(LinearLayout.HORIZONTAL);
+        selectionHintBar.setGravity(Gravity.CENTER_VERTICAL);
+        selectionHintBar.setBackgroundColor(0xFF232326);
+        selectionHintBar.setPadding(dp(12), dp(4), dp(8), dp(4));
+        selectionHintBar.setVisibility(View.GONE);
+
+        selectionHintTv = new TextView(this);
+        selectionHintTv.setTextColor(Color.WHITE);
+        selectionHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        selectionHintTv.setLineSpacing(0, 1.1f);
+        selectionHintBar.addView(selectionHintTv, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        selectionHintActionBtn = mkBtn("取消");
+        selectionHintActionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        selectionHintActionBtn.setPadding(dp(10), dp(3), dp(10), dp(3));
+        LinearLayout.LayoutParams hlpHint = new LinearLayout.LayoutParams(WRAP, dp(32));
+        hlpHint.leftMargin = dp(8);
+        selectionHintBar.addView(selectionHintActionBtn, hlpHint);
+
+        groupInfoTv = new TextView(this);
+        groupInfoTv.setTextColor(0xFF64D2FF);
+        groupInfoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        groupInfoTv.setBackgroundColor(0xFF18181A);
+        groupInfoTv.setPadding(dp(12), dp(4), dp(12), dp(4));
+        groupInfoTv.setVisibility(View.GONE);
+
+        pickerStatusTv = new TextView(this);
+        pickerStatusTv.setTextColor(0xFFFFD60A);
+        pickerStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        pickerStatusTv.setBackgroundColor(0xFF18181A);
+        pickerStatusTv.setPadding(dp(12), dp(4), dp(12), dp(4));
+        pickerStatusTv.setVisibility(View.GONE);
 
         // 图片网格：3 列
         grid = new GridView(this);
@@ -616,9 +753,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             public void onItemClick(AdapterView<?> parent, View view, int position, long id) {
                 if (position < 0 || position >= viewItems.size()) return;
                 ImageItem im = viewItems.get(position);
+                if (rangeSelecting) {
+                    handleRangePick(position, im);
+                    return;
+                }
+                if (selectionHintBar != null && selectionHintBar.getVisibility() == View.VISIBLE) {
+                    hideSelectionHint();
+                }
                 selection.toggle(im);
                 saveSelectionState();
-                if (selection.isShowSelectedOnly()) {
+                if (inGroupView) {
+                    refreshGroupView(true);
+                } else if (selection.isShowSelectedOnly()) {
                     refreshView();
                 } else {
                     // 仅更新可见格子的勾选状态、透明度和实时编号，不重建整个网格
@@ -674,10 +820,134 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         footer.addView(saveZipBtn, bottomLp(0));
 
         pickerPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
-        pickerPanel.addView(tools, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pickerPanel.addView(mainTools, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pickerPanel.addView(groupTools, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pickerPanel.addView(selectionHintBar, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pickerPanel.addView(groupInfoTv, new LinearLayout.LayoutParams(MATCH, WRAP));
+        pickerPanel.addView(pickerStatusTv, new LinearLayout.LayoutParams(MATCH, WRAP));
         pickerPanel.addView(grid, new LinearLayout.LayoutParams(MATCH, 0, 1f));
         pickerPanel.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
         container.addView(pickerPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
+
+    /** 关闭选图面板时清理临时连选/组内状态；勾选与排序保持不变。 */
+    private void closePicker() {
+        clearRangeInteraction();
+        if (widthPanel != null) widthPanel.setVisibility(View.GONE);
+        if (inGroupView) {
+            inGroupView = false;
+            activeGroupUnknown = false;
+            activeGroupWidth = 0;
+            groupViewItems.clear();
+            mainTools.setVisibility(View.VISIBLE);
+            groupTools.setVisibility(View.GONE);
+            groupInfoTv.setVisibility(View.GONE);
+        }
+        pickerPanel.setVisibility(View.GONE);
+        updatePickerProgressStatus();
+    }
+
+    private void buildWidthPanel(FrameLayout container) {
+        widthPanel = new LinearLayout(this);
+        widthPanel.setOrientation(LinearLayout.VERTICAL);
+        widthPanel.setBackgroundColor(0xF2151517);
+        widthPanel.setVisibility(View.GONE);
+        widthPanel.setClickable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        widthTitleTv = new TextView(this);
+        widthTitleTv.setText("按宽度选择 · 全部抓取结果");
+        widthTitleTv.setTextColor(Color.WHITE);
+        widthTitleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        widthTitleTv.getPaint().setFakeBoldText(true);
+        header.addView(widthTitleTv, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        Button doneBtn = mkBtn("完成");
+        doneBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideWidthPanel();
+            }
+        });
+        addHeaderBtn(header, doneBtn);
+        widthPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        LinearLayout infoBox = new LinearLayout(this);
+        infoBox.setOrientation(LinearLayout.VERTICAL);
+        infoBox.setBackgroundColor(0xFF18181A);
+        infoBox.setPadding(dp(12), dp(8), dp(12), dp(6));
+
+        widthStatsTv = new TextView(this);
+        widthStatsTv.setTextColor(Color.WHITE);
+        widthStatsTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        widthStatsTv.setText("共 0 张    已识别 0 张    宽度未知 0 张");
+        infoBox.addView(widthStatsTv, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        widthProgressTv = new TextView(this);
+        widthProgressTv.setTextColor(0xFFFFD60A);
+        widthProgressTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        plp.topMargin = dp(3);
+        widthProgressTv.setVisibility(View.GONE);
+        infoBox.addView(widthProgressTv, plp);
+        widthPanel.addView(infoBox, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        FrameLayout listWrap = new FrameLayout(this);
+        widthList = new ListView(this);
+        widthList.setBackgroundColor(0xFF151517);
+        widthList.setDivider(null);
+        widthList.setDividerHeight(0);
+        widthList.setVerticalScrollBarEnabled(false);
+        widthAdapter = new WidthGroupAdapter();
+        widthList.setAdapter(widthAdapter);
+        listWrap.addView(widthList, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+        widthEmptyTv = new TextView(this);
+        widthEmptyTv.setTextColor(0xFF8E8E93);
+        widthEmptyTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        widthEmptyTv.setGravity(Gravity.CENTER);
+        widthEmptyTv.setPadding(dp(20), dp(30), dp(20), dp(30));
+        widthEmptyTv.setText("正在读取原图宽度…");
+        widthEmptyTv.setVisibility(View.GONE);
+        listWrap.addView(widthEmptyTv, new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER));
+        widthPanel.addView(listWrap, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        LinearLayout footer = new LinearLayout(this);
+        footer.setOrientation(LinearLayout.HORIZONTAL);
+        footer.setGravity(Gravity.CENTER_VERTICAL);
+        footer.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        footer.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        widthGlobalSelTv = new TextView(this);
+        widthGlobalSelTv.setTextColor(0xFF64D2FF);
+        widthGlobalSelTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        widthGlobalSelTv.setText("全局已选 0 张");
+        footer.addView(widthGlobalSelTv, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        widthUndoBtn = mkBtn("撤销");
+        widthUndoBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selection.undo()) {
+                    afterSelectionChanged();
+                    refreshWidthPanel();
+                    toast("已撤销");
+                } else {
+                    toast("没有可撤销的操作");
+                }
+            }
+        });
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(WRAP, dp(38));
+        ulp.leftMargin = dp(8);
+        footer.addView(widthUndoBtn, ulp);
+        widthPanel.addView(footer, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        container.addView(widthPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
     private void buildDownloadPanel(FrameLayout container) {
@@ -914,7 +1184,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void showArchivePanel() {
         hideKeyboard();
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         dlPanel.setVisibility(View.GONE);
         hideBrowserPanels();
         archivePanel.setVisibility(View.VISIBLE);
@@ -1285,7 +1555,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void showBookmarksPanel() {
         hideKeyboard();
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         dlPanel.setVisibility(View.GONE);
         hideArchivePanel();
         hideBrowserPanels();
@@ -1298,7 +1568,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     private void showHistoryPanel() {
         hideKeyboard();
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         dlPanel.setVisibility(View.GONE);
         hideArchivePanel();
         hideBrowserPanels();
@@ -1377,7 +1647,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         hideKeyboard();
         hideBrowserPanels();
         hideArchivePanel();
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         dlPanel.setVisibility(View.GONE);
         stopScroll();
         urlInput.setText(url);
@@ -1550,6 +1820,16 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
     }
 
+    private void addToolBtn(FlowLayout row, Button b, int rightMargin) {
+        ViewGroup.MarginLayoutParams lp = new ViewGroup.MarginLayoutParams(WRAP, dp(34));
+        lp.rightMargin = rightMargin;
+        lp.topMargin = dp(1);
+        lp.bottomMargin = dp(1);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setPadding(dp(9), dp(3), dp(9), dp(3));
+        row.addView(b, lp);
+    }
+
     private void addToolBtn(LinearLayout row, Button b, int rightMargin) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
         lp.rightMargin = rightMargin;
@@ -1634,7 +1914,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             }
         }
         hideKeyboard();
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         hideBrowserPanels();
         hideArchivePanel();
         stopScroll();
@@ -1671,15 +1951,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         String saved = loadSelectionState(ref != null && !ref.isEmpty() ? ref : currentRef);
         int restored = selection.load(items, saved);
         if (selection.size() == 0) {
+            if (widthController != null) widthController.reset(null);
             toast("没有发现可下载的图片，试试先点“自动滚动”加载图片");
             return;
         }
+        resetPickerTransientState();
+        if (widthController != null) widthController.reset(selection.all());
         dlPanel.setVisibility(View.GONE);
         hideBrowserPanels();
         hideArchivePanel();
         refreshView();
         pickerPanel.setVisibility(View.VISIBLE);
         grid.setSelection(0);
+        updatePickerProgressStatus();
         if (restored > 0) toast("已恢复上次的选择（" + restored + " 张）并保留自定义顺序");
     }
 
@@ -1696,10 +1980,34 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         sortBtn.setText(selection.modeLabel() + " ▼");
         selectAllBtn.setText(sel == total && total > 0 ? "取消全选" : "全选");
         filterBtn.setText(selection.isShowSelectedOnly() ? "仅看已选 ▼" : "筛选 ▼");
+        boolean hasTotal = total > 0;
+        setEnabledAlpha(selectAllBtn, hasTotal);
+        setEnabledAlpha(invertBtn, hasTotal);
+        setEnabledAlpha(sortBtn, hasTotal);
+        setEnabledAlpha(filterBtn, hasTotal);
+        setEnabledAlpha(rangeSelectBtn, hasTotal);
+        setEnabledAlpha(widthGroupBtn, hasTotal);
+        styleToggleButton(rangeSelectBtn, rangeSelecting);
+        styleToggleButton(groupRangeBtn, rangeSelecting);
         boolean has = sel > 0;
         setEnabledAlpha(reorderBtn, has);
         setEnabledAlpha(saveAlbumBtn, has);
         setEnabledAlpha(saveZipBtn, has);
+        if (inGroupView) updateGroupInfo();
+    }
+
+    private void styleToggleButton(Button b, boolean active) {
+        if (b == null) return;
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(active ? 0xFF0A84FF : 0xFF2A2A2D);
+        g.setCornerRadius(dp(8));
+        b.setBackground(g);
+        b.setTextColor(Color.WHITE);
+    }
+
+    private void updateRangeButtons() {
+        styleToggleButton(rangeSelectBtn, rangeSelecting);
+        styleToggleButton(groupRangeBtn, rangeSelecting);
     }
 
     private void setEnabledAlpha(Button b, boolean enabled) {
@@ -1709,6 +2017,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     private void toggleSelectAll() {
+        clearRangeInteraction();
         int sel = selection.selectedCount();
         if (sel == selection.size() && selection.size() > 0) {
             selection.selectNone();
@@ -1721,9 +2030,15 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private void afterSelectionChanged() {
         refreshView();
         saveSelectionState();
+        if (widthPanel != null && widthPanel.getVisibility() == View.VISIBLE) refreshWidthPanel();
+        updatePickerProgressStatus();
     }
 
     private void refreshView() {
+        if (inGroupView) {
+            refreshGroupView(true);
+            return;
+        }
         viewItems = selection.viewList();
         adapter.notifyDataSetChanged();
         updateHeader();
@@ -1752,6 +2067,357 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             visible.add(viewItems.get(i).url);
         }
         thumbs.cancelExcept(visible);
+    }
+
+    // ==================== 首尾连选（v1.6.0） ====================
+
+    private void resetPickerTransientState() {
+        rangeSelecting = false;
+        rangeStart = null;
+        updateRangeButtons();
+        hideSelectionHint();
+        if (widthPanel != null) widthPanel.setVisibility(View.GONE);
+        inGroupView = false;
+        activeGroupUnknown = false;
+        activeGroupWidth = 0;
+        groupViewItems.clear();
+        if (mainTools != null) {
+            mainTools.setVisibility(View.VISIBLE);
+            groupTools.setVisibility(View.GONE);
+            groupInfoTv.setVisibility(View.GONE);
+        }
+        if (pickerStatusTv != null) pickerStatusTv.setVisibility(View.GONE);
+    }
+
+    private void hideSelectionHint() {
+        if (selectionHintBar == null) return;
+        selectionHintBar.setVisibility(View.GONE);
+        if (selectionHintActionBtn != null) {
+            selectionHintActionBtn.setOnClickListener(null);
+            selectionHintActionBtn.setVisibility(View.GONE);
+        }
+    }
+
+    private void showSelectionHint(String text, String actionText, View.OnClickListener action) {
+        if (selectionHintBar == null) return;
+        selectionHintTv.setText(text);
+        if (actionText == null || action == null) {
+            selectionHintActionBtn.setOnClickListener(null);
+            selectionHintActionBtn.setVisibility(View.GONE);
+        } else {
+            selectionHintActionBtn.setText(actionText);
+            selectionHintActionBtn.setVisibility(View.VISIBLE);
+            selectionHintActionBtn.setOnClickListener(action);
+        }
+        selectionHintBar.setVisibility(View.VISIBLE);
+    }
+
+    private void showUndoableResult(String message) {
+        showSelectionHint(message, "撤销", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (selection.undo()) {
+                    afterSelectionChanged();
+                    hideSelectionHint();
+                    toast("已撤销");
+                } else {
+                    toast("没有可撤销的操作");
+                }
+            }
+        });
+    }
+
+    /** 退出连选并清掉提示，不影响原有勾选；切换排序/筛选/批量操作/关闭面板前调用。 */
+    private void clearRangeInteraction() {
+        boolean wasActive = rangeSelecting;
+        rangeSelecting = false;
+        rangeStart = null;
+        updateRangeButtons();
+        hideSelectionHint();
+        if (wasActive) refreshVisibleItems();
+    }
+
+    private void onRangeSelectButton() {
+        if (selection.size() == 0) return;
+        if (rangeSelecting) {
+            cancelRangeMode();
+            return;
+        }
+        if (!inGroupView && selection.isShowSelectedOnly()) {
+            toast("切回全部图片后连选");
+            return;
+        }
+        if (inGroupView && activeGroupUnknown) {
+            toast("宽度未知组不支持连选");
+            return;
+        }
+        startRangeMode();
+    }
+
+    private void startRangeMode() {
+        rangeSelecting = true;
+        rangeStart = null;
+        updateRangeButtons();
+        showSelectionHint("请点第一张图片", "取消", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                cancelRangeMode();
+            }
+        });
+        refreshVisibleItems();
+    }
+
+    private void cancelRangeMode() {
+        rangeSelecting = false;
+        rangeStart = null;
+        updateRangeButtons();
+        hideSelectionHint();
+        refreshVisibleItems();
+    }
+
+    private int findViewIndex(ImageItem target) {
+        if (target == null) return -1;
+        for (int i = 0; i < viewItems.size(); i++) {
+            if (viewItems.get(i) == target) return i;
+        }
+        for (int i = 0; i < viewItems.size(); i++) {
+            ImageItem it = viewItems.get(i);
+            if (it != null && target.url != null && target.url.equals(it.url)) return i;
+        }
+        return -1;
+    }
+
+    private void handleRangePick(int position, ImageItem im) {
+        if (im == null) return;
+        if (rangeStart == null) {
+            rangeStart = im;
+            showSelectionHint("起点为第 " + (position + 1) + " 张，请点最后一张", "取消", new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    cancelRangeMode();
+                }
+            });
+            refreshVisibleItems();
+            return;
+        }
+        int startPos = findViewIndex(rangeStart);
+        if (startPos < 0) {
+            // 起点已不在当前网格（例如范围被切换），按取消处理
+            cancelRangeMode();
+            return;
+        }
+        int a = Math.min(startPos, position);
+        int b = Math.max(startPos, position);
+        List<ImageItem> slice = new ArrayList<>(viewItems.subList(a, b + 1));
+        int rangeSize = slice.size();
+        int added = selection.selectItems(slice);
+        rangeSelecting = false;
+        rangeStart = null;
+        updateRangeButtons();
+        if (inGroupView) {
+            refreshGroupView(true);
+        } else {
+            refreshView();
+        }
+        saveSelectionState();
+        if (added == 0) {
+            showSelectionHint("本段已全部选中", null, null);
+        } else {
+            showUndoableResult("本段 " + rangeSize + " 张，新增 " + added + " 张，共选 " + selection.selectedCount() + " 张");
+        }
+        updatePickerProgressStatus();
+    }
+
+    // ==================== 按宽度分组全选（v1.6.0） ====================
+
+    private void openWidthPanel() {
+        if (selection.size() == 0) {
+            toast("还没有可用的图片");
+            return;
+        }
+        if (widthPanel == null || widthPanel.getVisibility() == View.VISIBLE) return;
+        if (inGroupView) return;
+        clearRangeInteraction();
+        widthPanel.setVisibility(View.VISIBLE);
+        refreshWidthPanel();
+        if (widthController != null) widthController.ensureStarted();
+        refreshWidthPanel();
+        updatePickerProgressStatus();
+    }
+
+    private void hideWidthPanel() {
+        if (widthPanel == null) return;
+        widthPanel.setVisibility(View.GONE);
+        if (!inGroupView) refreshView();
+        updatePickerProgressStatus();
+    }
+
+    private void refreshWidthPanel() {
+        if (widthPanel == null || widthController == null) return;
+        List<WidthGroupController.Group> groups = widthController.groups(selection.all());
+        widthGroups.clear();
+        widthGroups.addAll(groups);
+        if (widthAdapter != null) widthAdapter.notifyDataSetChanged();
+        int total = widthController.total();
+        int known = widthController.knownCount();
+        int unknown = widthController.unknownCount();
+        int processed = known + unknown;
+        int pending = Math.max(0, total - processed);
+        if (widthStatsTv != null) {
+            widthStatsTv.setText("共 " + total + " 张    已识别 " + known + " 张    宽度未知 " + unknown + " 张");
+        }
+        if (widthProgressTv != null) {
+            if (widthController.isBusy()) {
+                widthProgressTv.setVisibility(View.VISIBLE);
+                widthProgressTv.setText("已处理 " + processed + " / " + total + "，剩余 " + pending + " 张");
+            } else {
+                widthProgressTv.setVisibility(View.GONE);
+            }
+        }
+        if (widthGlobalSelTv != null) {
+            widthGlobalSelTv.setText("全局已选 " + selection.selectedCount() + " 张");
+        }
+        setEnabledAlpha(widthUndoBtn, selection.canUndo());
+        if (widthEmptyTv != null) {
+            if (groups.isEmpty()) {
+                widthEmptyTv.setVisibility(View.VISIBLE);
+                widthEmptyTv.setText(widthController.isBusy() ? "正在读取原图宽度…" : "暂无宽度分组");
+            } else {
+                widthEmptyTv.setVisibility(View.GONE);
+            }
+        }
+        updatePickerProgressStatus();
+    }
+
+    private void updatePickerProgressStatus() {
+        if (pickerStatusTv == null) return;
+        boolean panelVisible = widthPanel != null && widthPanel.getVisibility() == View.VISIBLE;
+        boolean pickerVisible = pickerPanel != null && pickerPanel.getVisibility() == View.VISIBLE;
+        if (widthController != null && widthController.isBusy() && !panelVisible && pickerVisible) {
+            int total = widthController.total();
+            int processed = widthController.processedCount();
+            int pending = Math.max(0, total - processed);
+            pickerStatusTv.setText("原图宽度识别中：已处理 " + processed + " / " + total + "，剩余 " + pending + " 张");
+            pickerStatusTv.setVisibility(View.VISIBLE);
+        } else {
+            pickerStatusTv.setVisibility(View.GONE);
+        }
+    }
+
+    private void onWidthGroupAction(WidthGroupController.Group group) {
+        if (group == null || widthController == null) return;
+        if (widthController.isBusy()) {
+            toast("正在识别原图宽度，请稍候…");
+            return;
+        }
+        clearRangeInteraction();
+        if (group.unknown) {
+            int n = group.items.size();
+            widthController.retryUnknown();
+            refreshWidthPanel();
+            toast("正在重试识别 " + n + " 张宽度未知图片…");
+            return;
+        }
+        int total = group.items.size();
+        int selected = selection.selectedCountOf(group.items);
+        if (total > 0 && selected == total) {
+            int removed = selection.deselectItems(group.items);
+            toast("已取消 " + group.label() + " 组" + (removed > 0 ? " " + removed + " 张" : "") + "，当前已选 " + selection.selectedCount() + " 张");
+        } else {
+            int added = selection.selectItems(group.items);
+            toast("已全选 " + group.label() + " 组，新增 " + added + " 张，当前已选 " + selection.selectedCount() + " 张");
+        }
+        afterSelectionChanged();
+        refreshWidthPanel();
+    }
+
+    private void onWidthGroupView(WidthGroupController.Group group) {
+        if (group == null || group.items.isEmpty()) return;
+        enterGroupView(group);
+    }
+
+    private void enterGroupView(WidthGroupController.Group group) {
+        clearRangeInteraction();
+        if (widthPanel != null) widthPanel.setVisibility(View.GONE);
+        inGroupView = true;
+        activeGroupUnknown = group.unknown;
+        activeGroupWidth = group.width;
+        groupViewItems = new ArrayList<>(group.items);
+        viewItems = groupViewItems;
+        mainTools.setVisibility(View.GONE);
+        groupTools.setVisibility(View.VISIBLE);
+        groupSelectAllBtn.setVisibility(group.unknown ? View.GONE : View.VISIBLE);
+        groupRangeBtn.setVisibility(group.unknown ? View.GONE : View.VISIBLE);
+        updateRangeButtons();
+        groupInfoTv.setVisibility(View.VISIBLE);
+        adapter.notifyDataSetChanged();
+        grid.setSelection(0);
+        updateHeader();
+        updateGroupInfo();
+        updatePickerProgressStatus();
+    }
+
+    private void returnToWidthPanel() {
+        if (!inGroupView) return;
+        clearRangeInteraction();
+        inGroupView = false;
+        activeGroupUnknown = false;
+        activeGroupWidth = 0;
+        groupViewItems.clear();
+        mainTools.setVisibility(View.VISIBLE);
+        groupTools.setVisibility(View.GONE);
+        groupInfoTv.setVisibility(View.GONE);
+        updateRangeButtons();
+        refreshView();
+        if (widthPanel != null) widthPanel.setVisibility(View.VISIBLE);
+        refreshWidthPanel();
+        updatePickerProgressStatus();
+    }
+
+    private void refreshGroupView(boolean notify) {
+        if (!inGroupView) return;
+        viewItems = groupViewItems;
+        if (notify) adapter.notifyDataSetChanged();
+        else refreshVisibleItems();
+        updateHeader();
+        updateGroupInfo();
+    }
+
+    private void updateGroupInfo() {
+        if (!inGroupView || groupInfoTv == null) return;
+        int total = groupViewItems.size();
+        int sel = selection.selectedCountOf(groupViewItems);
+        String label = activeGroupUnknown ? "宽度未知" : activeGroupWidth + " px";
+        groupInfoTv.setText("本组 " + label + " · 共 " + total + " 张 · 已选 " + sel + " 张");
+        if (!activeGroupUnknown) {
+            boolean all = total > 0 && sel == total;
+            groupSelectAllBtn.setText(all ? "取消本组" : "全选本组");
+            setEnabledAlpha(groupSelectAllBtn, total > 0);
+        }
+    }
+
+    private void onGroupSelectAllClicked() {
+        if (!inGroupView || activeGroupUnknown || groupViewItems.isEmpty()) return;
+        clearRangeInteraction();
+        int total = groupViewItems.size();
+        int sel = selection.selectedCountOf(groupViewItems);
+        if (sel == total) {
+            int removed = selection.deselectItems(groupViewItems);
+            afterSelectionChanged();
+            if (removed > 0) {
+                showUndoableResult("已取消本组 " + removed + " 张，共选 " + selection.selectedCount() + " 张");
+            } else {
+                showSelectionHint("本组已全部取消选中", null, null);
+            }
+        } else {
+            int added = selection.selectItems(groupViewItems);
+            afterSelectionChanged();
+            if (added == 0) {
+                showSelectionHint("本组已全部选中", null, null);
+            } else {
+                showUndoableResult("本组新增 " + added + " 张，共选 " + selection.selectedCount() + " 张");
+            }
+        }
     }
 
     // ==================== 选择状态持久化（同一页面再次抓取恢复） ====================
@@ -1806,6 +2472,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
+                clearRangeInteraction();
                 int id = item.getItemId();
                 if (id >= 1 && id <= 3) {
                     selection.setMode(id - 1);
@@ -1907,12 +2574,13 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         PopupMenu pm = new PopupMenu(this, filterBtn);
         Menu m = pm.getMenu();
         m.add(0, 1, 0, selection.isShowSelectedOnly() ? "显示全部图片" : "仅显示已选图片");
-        m.add(0, 2, 1, "区间选择（如第 10～50 张）…");
+        m.add(0, 2, 1, "输入起止序号（如第 10～50 张）…");
         m.add(0, 3, 2, "按序号选择（如 1-10,15,20-35）…");
         m.add(0, 4, 3, "清空选择");
         pm.setOnMenuItemClickListener(new PopupMenu.OnMenuItemClickListener() {
             @Override
             public boolean onMenuItemClick(MenuItem item) {
+                clearRangeInteraction();
                 switch (item.getItemId()) {
                     case 1:
                         if (!selection.isShowSelectedOnly() && selection.selectedCount() == 0) {
@@ -1963,7 +2631,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         box.addView(fromEt, new LinearLayout.LayoutParams(MATCH, WRAP));
         box.addView(toEt, new LinearLayout.LayoutParams(MATCH, WRAP));
         final AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("区间选择（按当前列表序号，含首尾）")
+                .setTitle("输入起止序号（按当前列表序号，含首尾）")
                 .setView(box)
                 .setPositiveButton("选择", null)
                 .setNegativeButton("取消", null)
@@ -2131,10 +2799,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             } else {
                 convertView.setBackgroundColor(Color.TRANSPARENT);
             }
-            if (it.w > 0 && it.h > 0) h.dim.setText(it.w + "×" + it.h);
+            int dw = it.displayWidth();
+            int dh = it.displayHeight();
+            if (dw > 0 && dh > 0) h.dim.setText(dw + "×" + dh);
             else h.dim.setText("");
             h.name.setText(displayNameOf(it));
             h.img.setTag(it.url);
+            int[] known = thumbs.getCachedSize(it.url);
+            if (known != null && known[0] > 0 && known[1] > 0) {
+                it.setConfirmedSize(known[0], known[1]);
+                if (widthController != null) widthController.onItemSizeConfirmed(it);
+                h.dim.setText(known[0] + "×" + known[1]);
+            }
             Bitmap cached = thumbs.peek(it.url);
             if (cached != null && !cached.isRecycled()) {
                 h.img.setImageBitmap(cached);
@@ -2146,9 +2822,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 thumbs.load(it.url, new ThumbnailLoader.Callback() {
                     @Override
                     public void onLoaded(String url, Bitmap bitmap, int width, int height) {
-                        if (fi.w == 0 && width > 0 && height > 0) {
-                            fi.w = width;
-                            fi.h = height;
+                        if (width > 0 && height > 0) {
+                            fi.setConfirmedSize(width, height);
+                            if (widthController != null) widthController.onItemSizeConfirmed(fi);
                         }
                         if (!url.equals(iv.getTag())) return;
                         if (bitmap != null && !bitmap.isRecycled()) iv.setImageBitmap(bitmap);
@@ -2174,6 +2850,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     private void openReorderDialog() {
+        clearRangeInteraction();
         if (selection.selectedCount() == 0) {
             toast("请先勾选要排序的图片");
             return;
@@ -2347,6 +3024,119 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         dlg.show();
     }
 
+    // ==================== 按宽度分组面板适配器 ====================
+
+    private static class WidthGroupHolder {
+        TextView title;
+        TextView count;
+        Button viewBtn;
+        Button actionBtn;
+    }
+
+    private class WidthGroupAdapter extends BaseAdapter {
+        @Override
+        public int getCount() {
+            return widthGroups.size();
+        }
+
+        @Override
+        public Object getItem(int position) {
+            return widthGroups.get(position);
+        }
+
+        @Override
+        public long getItemId(int position) {
+            return position;
+        }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            WidthGroupHolder h;
+            if (convertView == null) {
+                LinearLayout row = new LinearLayout(MainActivity.this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackgroundColor(0xFF1C1C1E);
+                row.setPadding(dp(12), dp(9), dp(8), dp(9));
+                row.setLayoutParams(new AbsListView.LayoutParams(MATCH, WRAP));
+
+                LinearLayout col = new LinearLayout(MainActivity.this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                row.addView(col, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+                TextView title = new TextView(MainActivity.this);
+                title.setTextColor(Color.WHITE);
+                title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                title.getPaint().setFakeBoldText(true);
+                col.addView(title, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+                TextView count = new TextView(MainActivity.this);
+                count.setTextColor(0xFF8E8E93);
+                count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(MATCH, WRAP);
+                clp.topMargin = dp(3);
+                col.addView(count, clp);
+
+                Button viewBtn = mkBtn("查看");
+                viewBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                viewBtn.setPadding(dp(4), dp(3), dp(4), dp(3));
+                LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(dp(52), dp(34));
+                row.addView(viewBtn, vlp);
+
+                Button actionBtn = mkBtn("全选本组");
+                actionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                actionBtn.setPadding(dp(4), dp(3), dp(4), dp(3));
+                LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(88), dp(34));
+                alp.leftMargin = dp(6);
+                row.addView(actionBtn, alp);
+
+                h = new WidthGroupHolder();
+                h.title = title;
+                h.count = count;
+                h.viewBtn = viewBtn;
+                h.actionBtn = actionBtn;
+                row.setTag(h);
+                convertView = row;
+            } else {
+                h = (WidthGroupHolder) convertView.getTag();
+            }
+            final WidthGroupController.Group g = widthGroups.get(position);
+            boolean busy = widthController != null && widthController.isBusy();
+            int selected = selection.selectedCountOf(g.items);
+            h.title.setText(g.label());
+            h.count.setText("已选 " + selected + " / " + g.items.size());
+            boolean allSelected = g.items.size() > 0 && selected == g.items.size();
+            if (busy) {
+                h.actionBtn.setText("识别中");
+                h.actionBtn.setEnabled(false);
+                h.actionBtn.setAlpha(0.4f);
+            } else if (g.unknown) {
+                h.actionBtn.setText("重试识别");
+                h.actionBtn.setEnabled(true);
+                h.actionBtn.setAlpha(1f);
+            } else {
+                h.actionBtn.setText(allSelected ? "取消本组" : "全选本组");
+                h.actionBtn.setEnabled(true);
+                h.actionBtn.setAlpha(1f);
+            }
+            h.viewBtn.setEnabled(true);
+            h.viewBtn.setTextColor(Color.WHITE);
+            h.viewBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    onWidthGroupView(g);
+                }
+            });
+            h.actionBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    onWidthGroupAction(g);
+                }
+            });
+            return convertView;
+        }
+    }
+
     // ==================== 图片选择网格 ====================
 
     private class ImageAdapter extends BaseAdapter {
@@ -2376,6 +3166,15 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setBackgroundColor(0xFF26262A);
                 fl.addView(iv, new FrameLayout.LayoutParams(MATCH, MATCH));
+
+                View startBorder = new View(MainActivity.this);
+                GradientDrawable sbg = new GradientDrawable();
+                sbg.setColor(Color.TRANSPARENT);
+                sbg.setStroke(dp(3), 0xFFFFD60A);
+                sbg.setCornerRadius(dp(4));
+                startBorder.setBackground(sbg);
+                startBorder.setVisibility(View.GONE);
+                fl.addView(startBorder, new FrameLayout.LayoutParams(MATCH, MATCH));
 
                 TextView badge = new TextView(MainActivity.this);
                 badge.setTextColor(Color.WHITE);
@@ -2416,11 +3215,30 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 dlp.bottomMargin = dp(4);
                 fl.addView(dim, dlp);
 
+                TextView startLabel = new TextView(MainActivity.this);
+                startLabel.setText("起点");
+                startLabel.setTextColor(0xFF151517);
+                startLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                startLabel.getPaint().setFakeBoldText(true);
+                startLabel.setGravity(Gravity.CENTER);
+                startLabel.setPadding(dp(5), dp(1), dp(5), dp(1));
+                GradientDrawable slbg = new GradientDrawable();
+                slbg.setColor(0xFFFFD60A);
+                slbg.setCornerRadius(dp(4));
+                startLabel.setBackground(slbg);
+                startLabel.setVisibility(View.GONE);
+                FrameLayout.LayoutParams sllp = new FrameLayout.LayoutParams(WRAP, WRAP);
+                sllp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                sllp.topMargin = dp(4);
+                fl.addView(startLabel, sllp);
+
                 holder = new Item();
                 holder.img = iv;
                 holder.cb = cb;
                 holder.badge = badge;
                 holder.dimTv = dim;
+                holder.startBorder = startBorder;
+                holder.startLabel = startLabel;
                 fl.setTag(holder);
                 convertView = fl;
             } else {
@@ -2430,6 +3248,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             final ImageItem item = viewItems.get(position);
             bindBasic(holder, item);
             holder.img.setTag(item.url);
+            int[] known = thumbs.getCachedSize(item.url);
+            if (known != null && known[0] > 0 && known[1] > 0) {
+                item.setConfirmedSize(known[0], known[1]);
+                if (widthController != null) widthController.onItemSizeConfirmed(item);
+                bindBasic(holder, item);
+            }
             Bitmap cached = thumbs.peek(item.url);
             if (cached != null && !cached.isRecycled()) {
                 holder.img.setImageBitmap(cached);
@@ -2441,9 +3265,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 thumbs.load(item.url, new ThumbnailLoader.Callback() {
                     @Override
                     public void onLoaded(String url, Bitmap bitmap, int width, int height) {
-                        if (fi.w == 0 && width > 0 && height > 0) {
-                            fi.w = width;
-                            fi.h = height;
+                        if (width > 0 && height > 0) {
+                            fi.setConfirmedSize(width, height);
+                            if (widthController != null) widthController.onItemSizeConfirmed(fi);
                         }
                         if (!url.equals(iv.getTag())) return;
                         if (bitmap != null && !bitmap.isRecycled()) iv.setImageBitmap(bitmap);
@@ -2468,11 +3292,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         } else {
             holder.badge.setVisibility(View.INVISIBLE);
         }
-        if (item.w > 0 && item.h > 0) {
+        int dw = item.displayWidth();
+        int dh = item.displayHeight();
+        if (dw > 0 && dh > 0) {
             holder.dimTv.setVisibility(View.VISIBLE);
-            holder.dimTv.setText(item.w + "×" + item.h);
+            holder.dimTv.setText(dw + "×" + dh);
         } else {
             holder.dimTv.setVisibility(View.GONE);
+        }
+        boolean isStart = rangeStart != null && (item == rangeStart
+                || (item.url != null && item.url.equals(rangeStart.url)));
+        if (holder.startBorder != null) {
+            holder.startBorder.setVisibility(isStart ? View.VISIBLE : View.GONE);
+            holder.startLabel.setVisibility(isStart ? View.VISIBLE : View.GONE);
         }
     }
 
@@ -2499,6 +3331,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
      * @param zip true=导出 ZIP；false=批量保存到相册
      */
     private void showNamingDialog(final boolean zip, final String presetBase, final int presetStart) {
+        clearRangeInteraction();
         final List<ImageItem> ordered = selection.selectedInSaveOrder();
         if (ordered.isEmpty()) {
             toast("请先勾选要保存的图片");
@@ -2815,7 +3648,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     private void openDownloadPanelForSubmit() {
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         hideArchivePanel();
         dlPanel.setVisibility(View.VISIBLE);
         resetZipDialogState();
@@ -2886,7 +3719,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     // ==================== 下载任务面板 ====================
 
     private void showDownloadPanel() {
-        pickerPanel.setVisibility(View.GONE);
+        closePicker();
         hideBrowserPanels();
         hideArchivePanel();
         dlPanel.setVisibility(View.VISIBLE);
@@ -3268,7 +4101,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                                 toggleCompletedBtn.setText("查看已完成");
                                 resetZipDialogState();
                                 dlPanel.setVisibility(View.VISIBLE);
-                                pickerPanel.setVisibility(View.GONE);
+                                closePicker();
                                 controller.showBatch(batches.get(which).id);
                             }
                         })
@@ -3567,7 +4400,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     public void onBackPressed() {
         if (pickerPanel.getVisibility() == View.VISIBLE) {
-            pickerPanel.setVisibility(View.GONE);
+            if (widthPanel != null && widthPanel.getVisibility() == View.VISIBLE) {
+                hideWidthPanel();
+                return;
+            }
+            if (rangeSelecting) {
+                cancelRangeMode();
+                return;
+            }
+            if (inGroupView) {
+                returnToWidthPanel();
+                return;
+            }
+            closePicker();
             return;
         }
         if (dlPanel.getVisibility() == View.VISIBLE) {
@@ -3612,6 +4457,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     protected void onDestroy() {
         stopScroll();
         saveSelectionState();
+        if (widthController != null) {
+            widthController.setListener(null);
+            widthController.reset(null);
+        }
         if (scanner != null) scanner.cancel();
         if (thumbs != null) thumbs.shutdown();
         if (controller != null) controller.shutdown();

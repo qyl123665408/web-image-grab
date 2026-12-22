@@ -7,15 +7,19 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * 管理批量选择、自定义排序及撤销（v1.3.0）。
+ * 管理批量选择、自定义排序及撤销（v1.6.0）。
  * - 排序模式：网页顺序（按抓取时的原始顺序）、点选顺序（按用户点击选中的先后编号）、自定义顺序（拖动/快捷排序后）；
  * - 选中图片在任意模式下都会显示实时编号（1..N），取消选中自动补齐序号；
  * - 所有修改操作都会先压入撤销栈（最多 30 步）；
- * - 支持按区间、按序号表达式批量选择，已选整体置顶/置底/移动，保持组内相对顺序；
+ * - 支持按区间、按序号表达式、按图片标识批量选择/取消，已选整体置顶/置底/移动，保持组内相对顺序；
+ * - 首尾连选、按宽度组全选/取消均先计算真正变化的图片，整批只记一步撤销；没有变化不占撤销记录；
  * - 同一页面再次抓取时可序列化/恢复选择状态与自定义顺序。
  */
 public class SelectionManager {
@@ -332,28 +336,93 @@ public class SelectionManager {
         clickSeq = maxSelectOrder();
     }
 
-    /** 按当前完整列表的 1 起始位置批量选中（追加到已选）。返回新增数量。 */
+    /**
+     * 按当前完整列表的 1 起始位置批量选中（追加到已选）。返回新增数量。
+     * 没有新增时不写撤销栈。
+     */
     public int selectPositions(List<Integer> positions) {
-        if (positions == null) return 0;
-        pushUndo();
-        int before = selectedCount();
-        List<Integer> sorted = new ArrayList<>(positions);
+        if (positions == null || positions.isEmpty()) return 0;
+        List<Integer> sorted = new ArrayList<>(new HashSet<>(positions));
         Collections.sort(sorted);
+        List<ImageItem> targets = new ArrayList<>();
         for (Integer p : sorted) {
             if (p == null || p < 1 || p > order.size()) continue;
-            selectOne(order.get(p - 1));
+            targets.add(order.get(p - 1));
         }
-        clickSeq = maxSelectOrder();
-        return selectedCount() - before;
+        return selectItems(targets);
     }
 
-    /** 区间选择，例如第 10～50 张（按当前列表位置，含端点）。越界返回 -1。 */
+    /**
+     * 按图片标识批量选中（只追加未选中的图片，顺序按传入列表的顺序；忽略重复项与不在当前列表的图片）。
+     * 先找出真正变化的图片，再统一记录一次撤销；没有变化返回 0 且不占撤销记录。
+     */
+    public int selectItems(List<ImageItem> targets) {
+        if (targets == null || targets.isEmpty()) return 0;
+        Set<ImageItem> inOrder = Collections.newSetFromMap(new IdentityHashMap<ImageItem, Boolean>());
+        inOrder.addAll(order);
+        Set<ImageItem> seen = Collections.newSetFromMap(new IdentityHashMap<ImageItem, Boolean>());
+        List<ImageItem> changed = new ArrayList<>();
+        for (ImageItem it : targets) {
+            if (it == null || !inOrder.contains(it) || it.selected || !seen.add(it)) continue;
+            changed.add(it);
+        }
+        if (changed.isEmpty()) return 0;
+        pushUndo();
+        for (ImageItem it : changed) selectOne(it);
+        clickSeq = maxSelectOrder();
+        return changed.size();
+    }
+
+    /**
+     * 按图片标识批量取消勾选。整批只记一步撤销；没有变化返回 0 且不占撤销记录。
+     * 取消后按原来的点选先后顺序自动补齐剩余已选图片的编号。
+     */
+    public int deselectItems(List<ImageItem> targets) {
+        if (targets == null || targets.isEmpty()) return 0;
+        Set<ImageItem> inOrder = Collections.newSetFromMap(new IdentityHashMap<ImageItem, Boolean>());
+        inOrder.addAll(order);
+        Set<ImageItem> seen = Collections.newSetFromMap(new IdentityHashMap<ImageItem, Boolean>());
+        List<ImageItem> changed = new ArrayList<>();
+        for (ImageItem it : targets) {
+            if (it == null || !inOrder.contains(it) || !it.selected || !seen.add(it)) continue;
+            changed.add(it);
+        }
+        if (changed.isEmpty()) return 0;
+        pushUndo();
+        for (ImageItem it : changed) {
+            it.selected = false;
+            it.selectOrder = 0;
+        }
+        normalizeClickOrder();
+        return changed.size();
+    }
+
+    /** 统计指定图片集合中已选中的数量。 */
+    public int selectedCountOf(List<ImageItem> items) {
+        if (items == null) return 0;
+        int n = 0;
+        for (ImageItem it : items) if (it != null && it.selected) n++;
+        return n;
+    }
+
+    /**
+     * 区间选择，例如第 10～50 张（按当前完整列表位置，含端点）。越界返回 -1。
+     */
     public int selectRange(int from, int to) {
+        return selectRange(order, from, to);
+    }
+
+    /**
+     * 在指定的展示列表（完整网格或某个宽度组当前固定的列表）内按 1 起始位置取区间。
+     * 端点顺序无关，新增图片始终按从前到后的顺序追加；越界返回 -1。
+     */
+    public int selectRange(List<ImageItem> sourceOrder, int from, int to) {
+        if (sourceOrder == null || sourceOrder.isEmpty()) return -1;
         int a = Math.min(from, to), b = Math.max(from, to);
-        if (a < 1 || b > order.size()) return -1;
-        List<Integer> pos = new ArrayList<>();
-        for (int i = a; i <= b; i++) pos.add(i);
-        return selectPositions(pos);
+        if (a < 1 || b > sourceOrder.size()) return -1;
+        List<ImageItem> targets = new ArrayList<>();
+        for (int i = a; i <= b; i++) targets.add(sourceOrder.get(i - 1));
+        return selectItems(targets);
     }
 
     /**

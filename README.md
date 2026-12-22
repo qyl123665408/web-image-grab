@@ -4,13 +4,13 @@
 
 > Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
 
-**当前版本：v1.5.0**（versionCode 9）
+**当前版本：v1.6.0**（versionCode 10）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.5.0.apk`**（历史版本 `apk/WebImageGrab-v1.4.0.apk`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
+- 最新安装包：**`apk/WebImageGrab-v1.6.0.apk`**（历史版本 `apk/WebImageGrab-v1.5.0.apk`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
-- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 121 KB。
+- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 129 KB。
 
 > ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装新版。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装（数据库增量升级，保留历史下载记录）。
 
@@ -36,6 +36,11 @@
   - 底部「已选排序」里按住 `≡` 拖动调整顺序，支持倒序、置顶、置底、撤销、恢复原始；
   - 选中图片在网格左上角实时显示编号（001、002…），取消选中自动补齐序号；网格同步显示分辨率。
 - **批量选择（v1.3.0）**：全选 / 取消全选、反选、区间选择（如第 10～50 张）、按序号表达式选择（如 `1-10,15,20-35`）、仅显示已选图片、清空选择；同一页面再次抓取自动保留选择状态与自定义顺序。
+- **首尾连选与按宽度分组全选（v1.6.0）**：
+  - **首尾连选**：抓图结果工具区点「首尾连选」→ 依次点第一张和最后一张，自动选中两端及中间全部图片（支持跨屏滚动、反向点选、已有勾选保留、一次操作只占一步撤销）；起点有描边与「起点」标记，提示条实时显示区间张数 / 新增 / 共选并可撤销，完成后自动回到普通点选；
+  - **按宽度分组**：点「按宽度」读取每张原图文件的**实际像素宽度**并精确分组（1079 / 1080 / 1920 分开，同宽不同高度同组；无法确认的归「宽度未知」置底可重试）；面板显示识别进度，后台最多 2 个尺寸任务并补齐未滚动图片，识别期间可按「完成 / 返回」先普通选图，重开复用进度；
+  - 宽度面板可查看分组、全选本组 / 取消本组（整组已选时变为取消本组）、重试未知组；组内视图固定该组列表并提供「返回分组 / 全选本组或取消本组 / 首尾连选」，宽度未知组只支持逐张勾选；所有批量操作立即生效、保留面板、可撤销，全局已选数与保存顺序一致；
+  - 两个入口在窄屏自动换行，筛选内手输区间改标「输入起止序号」；不改变原有保存相册与打包 ZIP 的图片顺序和画质。
 - **两种保存方式（v1.3.0，v1.5.0 优化 ZIP）**：
   - **保存到相册**：弹窗自定义名称（默认网页标题）、起始编号与文件名预览，按确认后的顺序保存为 `名称_001.jpg` 等独立文件到 `Pictures/WebImageCatcher`；遇到同名文件会提示更改名称或自动为整批名称追加编号，绝不覆盖；
   - **打包 ZIP**：默认「存到软件内（推荐）」，打包到应用私有目录 `files/exports/`，不写入相册、不新增权限；也可在命名弹窗选「直接保存到相册/系统…」继续走系统文件选择器另存。按确认顺序流式打包（UTF-8 中文文件名，Android / Windows 均可正常解压）；同名时自动追加 `_2`、`_3`，不覆盖旧包；取消或失败自动清理暂存文件与未完成压缩包。
@@ -65,7 +70,7 @@
 1. 打开 App，顶部输入网址（或搜索词）→ 点「前往」。
 2. 想留到以后再看的网页：点地址栏下方「☆ 收藏本页」；之后从「书签」或「浏览记录」里点一下即可重新打开。
 3. 图片往下滑才出来的页面：先点底部「自动滚动」。
-4. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。
+4. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。想一次选中连续多张用「首尾连选」点首尾两张；想按原图宽度批量选同一宽度的图片用「按宽度」。
 5. 需要精细调整顺序：点底部「已选排序」→ 拖动 `≡` 或点选后置顶 / 置底 / 倒序。
 6. 点「保存到相册」或「打包 ZIP」→ 填写名称与起始编号、预览文件名；ZIP 可选默认存到软件内，或勾选「直接保存到相册/系统…」→ 开始保存 / 打包。
 7. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过。ZIP 完成后到相册的 `WebImageCatcher` 或底部「压缩包」查看；软件内压缩包可随时点「存相册」、分享或删除。
@@ -74,14 +79,15 @@
 
 ```
 apk/
-  WebImageGrab-v1.5.0.apk      最新安装包
-  WebImageGrab-v1.4.0.apk      及更早的历史版本
+  WebImageGrab-v1.6.0.apk      最新安装包
+  WebImageGrab-v1.5.0.apk      及更早的历史版本
 docs/
   软件功能说明.md              面向使用者的功能文档
   代码说明.md                  面向开发者的代码文档
 ProjectPlan/
   projectplan1.1.txt           v1.2.0 优化方案（外部评审提供）
   projectplan1.2.txt           v1.3.0 优化方案（外部评审提供）
+  projectplan1.3.txt           v1.6.0 优化方案（首尾连选与按宽度分组全选）
 update.json                   应用内更新清单（含 apkSha256，App 启动时读取）
 README.md
 LICENSE                       MIT
@@ -90,12 +96,14 @@ source/
   assets/scan.js              页面图片采集脚本（原地替换 blob 条目，保持网页原始顺序）
   res/drawable/ic_launcher.png
   src/com/doubao/imagegrab/
-    MainActivity.java         界面与交互（浏览器工具栏、书签/浏览记录面板、选择/排序面板、命名弹窗、下载面板、软件内压缩包面板、ZIP 状态弹窗）
+    MainActivity.java         界面与交互（浏览器工具栏、书签/浏览记录面板、选择/排序/首尾连选/按宽度分组面板、命名弹窗、下载面板、软件内压缩包面板、ZIP 状态弹窗）
     BrowserStore.java         浏览记录与书签的 SQLite 持久化（browser.db，v1.4.0 新增）
     ImageScanner.java         注入 scan.js、轮询读取扫描结果（含页面地址与标题）
-    ThumbnailLoader.java      预览加载、内存缓存、原图宽高回传、任务去重与取消
-    ImageItem.java            图片数据模型（原始顺序、选中状态、点选顺序）
-    SelectionManager.java     批量选择、三种排序、快捷排序、拖动排序、撤销、按页面持久化
+    ThumbnailLoader.java      预览加载、内存缓存、原图尺寸探测与缓存（按宽度分组复用）、任务去重与取消
+    ImageItem.java            图片数据模型（网页尺寸提示、已确认原图尺寸、原始顺序、选中状态、点选顺序）
+    SelectionManager.java     批量选择（含列表批量 / 区间）、三种排序、快捷排序、拖动排序、撤销、按页面持久化
+    WidthGroupController.java 按原图像素宽度分组的状态、进度、重试与旧任务隔离（v1.6.0 新增）
+    FlowLayout.java           工具区窄屏自动换行布局（v1.6.0 新增）
     FileNameGenerator.java    统一命名：清洗名称、_001 编号、自动加宽、扩展名推导
     DownloadController.java   相册任务调度、状态轮询、失败重试、恢复
     ZipExportController.java  ZIP 任务：原图暂存下载、失败决策、暂停/继续、软件内/SAF 打包、取消与恢复
@@ -122,13 +130,13 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 ```json
 {
-  "versionCode": 10,
-  "versionName": "1.5.1",
+  "versionCode": 11,
+  "versionName": "1.6.1",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.1.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.1.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.1.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.5.1.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.1.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.1.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.1.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.6.1.apk"
   ],
   "apkUrl": "……（兼容旧版，等于 apkUrls[0]）",
   "apkUrlFallback": "……（兼容旧版，等于 apkUrls[1]）",
@@ -138,7 +146,7 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 ```
 
 5. `git add / commit / push`。
-6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.5.1`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.5.1.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
+6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.6.1`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.6.1.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
 
 说明：
 
@@ -165,10 +173,11 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 | `REQUEST_INSTALL_PACKAGES` | 下载完更新包后拉起系统安装界面 |
 | `WRITE_EXTERNAL_STORAGE`（仅 Android 9 及以下） | 保存图片到相册目录 |
 
-v1.5.0 和 v1.4.0 都没有新增任何权限：浏览记录与书签保存在应用私有 SQLite（`browser.db`）；软件内 ZIP 压缩包保存在应用私有目录 `files/exports/`，不占相册；可选另存仍使用系统文件选择器（SAF）授权，分享给其他应用通过只读 Provider 的临时 URI 授权完成。
+v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何权限：v1.6.0 的首尾连选与按宽度分组仅在内存中临时计算（原图尺寸探测复用既有缩略图读取通道，不额外申请存储权限）；浏览记录与书签保存在应用私有 SQLite（`browser.db`）；软件内 ZIP 压缩包保存在应用私有目录 `files/exports/`，不占相册；可选另存仍使用系统文件选择器（SAF）授权，分享给其他应用通过只读 Provider 的临时 URI 授权完成。
 
 ## 更新记录
 
+- **v1.6.0**：抓图结果新增「首尾连选」与「按宽度」分组全选——首尾连选支持跨屏 / 反向 / 撤销 / 保留已有勾选 / 返回键仅退出连选，起点有标记与提示条，一次操作只记一步撤销；按宽度按原图文件实际像素宽度精确分组（1079 / 1080 / 1920 分开、同宽不同高度同组），未知宽度置底可重试，后台最多 2 个尺寸任务补齐未滚动图片并显示进度，识别中可先关闭面板普通选图再重开续接；宽度面板支持组内查看、全选本组 / 取消本组、首尾连选与撤销，组内视图固定列表，未知组仅逐张勾选；工具区新增 `FlowLayout` 窄屏自动换行，筛选内手输区间改标「输入起止序号」；不新增权限，不改数据库结构，保存顺序与画质规则不变。
 - **v1.5.0**：ZIP 默认保存到软件内，新增「压缩包」面板——底部「压缩包」入口展示软件内 ZIP（文件名、图片数、大小、时间），支持存到相册/系统所选位置、分享给其他应用、删除软件内副本；打包命名弹窗新增「存到软件内（推荐）/ 直接保存到相册/系统…」二选一；软件内同名 ZIP 自动追加 `_2`、`_3` 不覆盖；新增只读共享地址 `content://com.doubao.imagegrab.files/exports/<文件名>`（`application/zip`，`DISPLAY_NAME/SIZE` 查询），为后续外部软件接口预留图片 / ZIP 导出能力；不新增权限。
 - **v1.4.0**：内置浏览器新增浏览记录与书签收藏——地址栏下方固定工具栏（☆ 收藏本页 / 书签 / 浏览记录）；打开 http/https 网页自动记录历史（URL 去重、访问次数、最近访问时间，保留最近 1000 条）；一键收藏/取消收藏当前页并同步页面标题；书签与浏览记录面板支持点击重开、单条删除、清空全部（二次确认）；新增独立 `browser.db` 持久化，不新增权限。
 - **v1.3.0**：图片排序、批量选择、自定义命名与 ZIP 导出——三种排序模式（网页 / 点选 / 自定义）与实时编号、整体倒序 / 已选置顶 / 置底 / 移动到指定位置 / 撤销 / 恢复原始顺序、已选排序拖动；全选 / 反选 / 区间选择 / 按序号表达式选择 / 仅显示已选；保存到相册与导出 ZIP 共用自定义名称 + 起始编号 + 文件名预览，同名不覆盖（提示改名或整批自动追加编号）；ZIP 经系统文件选择器保存、UTF-8 中文名、流式打包、失败重试保留序号、确认跳过失败项后重新连续编号、空间不足暂停 / 继续、取消清理临时文件、退出恢复；修复内嵌图片异步处理导致顺序错乱；数据库增量升级到 v2；任务面板增加 `[相册]` / `[ZIP]` 标识与其他进行中任务汇总。
@@ -186,6 +195,7 @@ v1.5.0 和 v1.4.0 都没有新增任何权限：浏览记录与书签保存在�
 - [x] 图片排序（网页 / 点选 / 自定义 / 拖动 / 快捷排序 / 撤销）、批量选择（全选 / 反选 / 区间 / 序号表达式 / 仅显示已选）、自定义命名与连续编号、同名保护、批量保存到相册、导出 ZIP、ZIP 失败重试 / 跳过 / 暂停继续 / 取消清理 / 退出恢复、同页面保留选择与顺序、修复内嵌图片顺序（v1.3.0）
 - [x] 内置浏览器浏览记录与书签收藏：自动记录历史、一键收藏、面板点击重开、单条删除、清空、标题同步、SQLite 持久化（v1.4.0）
 - [x] ZIP 默认存到软件内、「压缩包」面板（存相册/分享/删除）、同名避让、只读共享 Provider 预留外部软件接口（v1.5.0）
+- [x] 首尾连选（跨屏 / 反向 / 撤销 / 保留已有勾选）、按原图宽度精确分组全选（后台尺寸识别进度 / 未知重试 / 组内视图）、窄屏工具区自动换行（v1.6.0）
 - [ ] 外部软件接口：图片与 ZIP 的统一导出协议、图片 endpoint / 分享入口扩展（v1.5.0 已预留 ZIP 只读共享地址）
 - [ ] 高清候选选择：`srcset` 尺寸/像素密度正确解析（含带逗号 URL）、同组多尺寸默认选最大、长按大图预览
 - [ ] 动态滚动（边滚边收集、三次稳定检测）、增量抓取、扫描结果分批返回

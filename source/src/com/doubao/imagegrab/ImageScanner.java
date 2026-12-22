@@ -170,6 +170,7 @@ public class ImageScanner {
                     if (o == null) continue;
                     String u = o.optString("u", "");
                     if (u.isEmpty() || map.containsKey(u)) continue;
+                    // 网页脚本返回的宽高只作为提示保存，原图确认尺寸交给 ThumbnailLoader 读取文件边界
                     map.put(u, new ImageItem(u, o.optInt("w", 0), o.optInt("h", 0), orig++));
                 }
             }

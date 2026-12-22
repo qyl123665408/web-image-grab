@@ -1,14 +1,14 @@
 {
-  "versionCode": 9,
-  "versionName": "1.5.0",
+  "versionCode": 10,
+  "versionName": "1.6.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.5.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.6.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.5.0.apk",
-  "apkSha256": "441d661d6c4cd915658b36bdde5d812f2b165b5c6ff7b164dff5960d54ee6287",
-  "notes": "v1.5.0 ZIP 压缩包默认存到软件内，可随时另存相册或分享：\n1. 打包 ZIP 默认存到软件内（推荐），不写入相册、不新增权限；命名弹窗仍可选「直接保存到相册/系统…」走系统文件选择器\n2. 底部新增「压缩包」面板：查看软件内 ZIP 的文件名、图片数、大小、时间；支持存到相册/系统、分享给其他应用、删除软件内副本（二次确认），无压缩包时显示空状态\n3. 软件内同名 ZIP 自动追加 _2、_3，不覆盖旧包；先写 .part 再改名，取消或失败自动清理\n4. 「分享给其他应用」带文件名与大小，预留只读共享地址 content://com.doubao.imagegrab.files/exports/<文件名>，为后续图片/ZIP 外部软件接口打基础"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.6.0.apk",
+  "apkSha256": "3aeb3fc75973237cdca98fef50dc2c30a28f2f33b17c42fc47e407b942e95fa9",
+  "notes": "v1.6.0 新增首尾连选与按宽度分组全选：\n1. 抓图结果工具区新增「首尾连选」「按宽度」两个文字按钮，窄屏自动换行；筛选内手输区间入口标为「输入起止序号」\n2. 首尾连选：点选首张与末张即可跨屏选中整个区间，支持反向点选、起点描边标记、取消/返回键退出；新增为 0 时提示「本段已全部选中」且不占撤销，一次连选只记一步撤销\n3. 按宽度分组：按原图文件实际像素宽度精确分组（1079/1080/1920 分开，同宽不同高度同组），宽度未知单独置底可重试；后台最多 2 个尺寸任务补齐未滚动图片，面板显示识别进度，识别中批量按钮暂不可点\n4. 宽度分组面板支持查看、组内全选/取消本组、重试识别，操作立即生效且可撤销；组内视图固定该组列表并提供「返回分组 / 全选本组或取消本组 / 首尾连选」，宽度未知组仅支持逐张勾选\n5. 全局已选数与保存顺序保持一致：网页 / 自定义顺序按完整列表编号，点选顺序保留既有编号并将新增图片按从前到后追加；不新增权限，原有保存相册与打包 ZIP 流程不变"
 }
