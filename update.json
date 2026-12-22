@@ -1,14 +1,14 @@
 {
-  "versionCode": 11,
-  "versionName": "1.7.0",
+  "versionCode": 12,
+  "versionName": "1.8.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.7.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.8.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.7.0.apk",
-  "apkSha256": "6d5288ac6128d0ee64027d592a252b7350f42364c6b73eae1bb2ce3fb2242377",
-  "notes": "v1.7.0 新增「导入漫藏」对接（漫藏 V1 单话导入接口）：\n1. 软件内「压缩包」面板每行新增「导入漫藏」按钮，条目菜单也提供「导入漫藏」入口\n2. 按漫藏 V1 协议通过显式 Intent + ClipData + 临时读权限把单话 ZIP 送入漫藏；不设置 Intent.data / Intent.type，不新增任何权限\n3. 自动把压缩包名（去掉 .zip / .cbz）作为建议话名，其余由用户在漫藏确认页选择新建漫画或插入已有漫画\n4. 完整处理漫藏回执：成功显示实际导入张数，取消、内容重复、格式不符、权限不足、空间不足、漫藏忙碌、失败与结果未确认均有明确提示\n5. 兼容正式版 com.mancang.shelf 与调试版 com.mancang.shelf.debug，原有相册保存、ZIP 导出、分享与软件内压缩包管理不变"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.8.0.apk",
+  "apkSha256": "369c34ec00043071650c939ef58b0e0c035f89ba81467f92322bd6c3fb7e4085",
+  "notes": "v1.8.0 压缩包面板升级为「多选 / 导入漫藏 / 导入相册」三个入口：\n1. 顶部新增「☐ 多选」开关，默认关闭=单选；关闭时点「导入漫藏」选 1 个 ZIP 走漫藏单话确认页，点「导入相册」选 1 个 ZIP 另存\n2. 打开「☑ 多选」后可多选压缩包：点「导入漫藏」不会合并压缩包，而是把多个独立单话 ZIP 原样导出到所选文件夹（同名自动 _2、_3），并给出漫藏 3.1.0 应用内「批量追加章节」多选导入步骤，附「打开漫藏」按钮\n3. 多选后点「导入相册」可一次另存多个 ZIP 到所选文件夹\n4. 配合漫藏 3.1.0 多话一次导入；联想等系统首次「打开漫藏」如提示读取应用列表，按弹窗指引授权一次即可\n5. 条目菜单精简为分享与删除；数据库与权限不变"
 }
