@@ -97,7 +97,7 @@ import java.util.UUID;
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
  * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ CollectStore（收图夹）/ FloatingBallService /
  * CollectActivity / ClipboardImageParser / ImageUrlValidator / ImageSaver / UpdateManager / MancangV1 / MancangV2 / ArchiveBatchUtil /
- * VaultStore / VaultCrypto / VaultAuth / VaultActivity / SiteAdapters / LoginAssistantController（账号管家与登录助手）。
+ * VaultStore / VaultCrypto / VaultActivity / SiteAdapters / LoginAssistantController（账号管家与登录助手）。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
         DownloadController.Listener, UpdateManager.Listener, LoginAssistantController.Listener {
@@ -222,9 +222,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private Button browserCollectBtn;
     private Button browserAccountBtn;
 
-    // 账号管家与浏览器「账号」插件（v1.11.0）
+    // 账号管家与浏览器「账号」插件（v1.11.0；v1.11.1 起不再要求系统锁屏验证）
     private VaultStore vaultStore;
-    private VaultAuth vaultAuth;
     private LoginAssistantController loginAssistant;
     private LinearLayout loginPanel;
     private TextView loginPanelHostTv;
@@ -235,8 +234,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private LinearLayout loginStatusBar;
     private TextView loginStatusTv;
     private Button loginStatusActionBtn;
-    private boolean loginPanelUnlocked = false;
-    private boolean loginAuthPending = false;
     private String loginPanelHost = "";
 
     // 悬浮收图面板与收图选择页（v1.10.0）
@@ -536,7 +533,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                         && loginAssistant != null && !loginAssistant.isRunning()) {
                     String newHost = VaultStore.hostFromWebUrl(url);
                     if (newHost == null || !newHost.equals(loginPanelHost)) {
-                        loginPanelUnlocked = false;
                         loginPanelHost = newHost == null ? "" : newHost;
                     }
                     mainHandler.postDelayed(new Runnable() {
@@ -727,7 +723,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         browserStore = new BrowserStore(this);
         collectStore = new CollectStore(this);
         vaultStore = new VaultStore(this);
-        vaultAuth = new VaultAuth(this);
         loginAssistant = new LoginAssistantController(this, webView, vaultStore);
         loginAssistant.setListener(this);
 
@@ -3163,11 +3158,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     private void hideLoginPanelInternal() {
-        if (loginAuthPending && vaultAuth != null) {
-            vaultAuth.cancelPending();
-        }
-        loginAuthPending = false;
-        loginPanelUnlocked = false;
         if (loginPanel != null) loginPanel.setVisibility(View.GONE);
     }
 
@@ -3183,95 +3173,11 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             return;
         }
         hideKeyboard();
-        String url = currentPageUrl();
-        String host = VaultStore.hostFromWebUrl(url);
-        VaultStore.Site site = null;
-        if (host != null && vaultStore != null) {
-            try {
-                site = vaultStore.findSiteByHost(host);
-            } catch (VaultStore.VaultException e) {
-                toast(e.getMessage());
-                return;
-            }
-        }
-        boolean adaptedHttps = VaultStore.isHttpsUrl(url) && site != null
-                && SiteAdapters.isSupported(site.host);
-        if (adaptedHttps) {
-            if (loginPanelUnlocked && loginPanel != null && loginPanel.getVisibility() == View.VISIBLE) {
-                showLoginPanel(true);
-            } else {
-                requestLoginPanelAuth("验证身份", "打开登录助手");
-            }
-        } else {
-            showLoginPanel(false);
-        }
+        showLoginPanel();
     }
 
-    private void requestLoginPanelAuth(String title, String subtitle) {
-        if (loginAuthPending) return;
-        if (!VaultAuth.isDeviceSecure(this)) {
-            showNoLockGuide();
-            return;
-        }
-        loginAuthPending = true;
-        loginPanelUnlocked = false;
-        if (loginPanel != null) loginPanel.setVisibility(View.GONE);
-        vaultAuth.authenticate(title, subtitle, new VaultAuth.Callback() {
-            @Override
-            public void onSuccess() {
-                loginAuthPending = false;
-                if (isFinishing() || isDestroyed()) return;
-                loginPanelUnlocked = true;
-                showLoginPanel(true);
-            }
-
-            @Override
-            public void onCancel() {
-                loginAuthPending = false;
-                loginPanelUnlocked = false;
-                if (loginPanel != null) loginPanel.setVisibility(View.GONE);
-            }
-
-            @Override
-            public void onFailed(String message) {
-                loginAuthPending = false;
-                loginPanelUnlocked = false;
-                toast(message);
-            }
-
-            @Override
-            public void onNoLock() {
-                loginAuthPending = false;
-                loginPanelUnlocked = false;
-                showNoLockGuide();
-            }
-        });
-    }
-
-    private void showNoLockGuide() {
-        new AlertDialog.Builder(this)
-                .setTitle("需要先设置安全锁屏")
-                .setMessage("登录助手会使用账号管家里的网站密码，必须先用系统锁屏（密码、图案、PIN 或指纹）保护。\n\n"
-                        + "请先到系统设置里设置安全锁屏，再回来使用「账号」插件和账号管家。")
-                .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
-                    @Override
-                    public void onClick(DialogInterface dialog, int which) {
-                        try {
-                            startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
-                        } catch (Throwable t) {
-                            try {
-                                startActivity(new Intent(Settings.ACTION_SETTINGS));
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                    }
-                })
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    /** 只有系统验证通过（或无需读账号的未收录/未适配页面）才调用；hideBrowserPanels 等会先隐藏旧面板。 */
-    private void showLoginPanel(boolean unlocked) {
+    /** 直接打开登录助手面板；未收录 / HTTP / 已收录状态由 refreshLoginPanelUi 按当前页面判断。 */
+    private void showLoginPanel() {
         hideKeyboard();
         closePicker();
         dlPanel.setVisibility(View.GONE);
@@ -3283,7 +3189,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         if (loginAssistant != null && !loginAssistant.isRunning() && loginStatusBar != null) {
             loginStatusBar.setVisibility(View.GONE);
         }
-        loginPanelUnlocked = unlocked;
         loginPanel.setVisibility(View.VISIBLE);
         refreshLoginPanelUi();
     }
@@ -3329,20 +3234,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         loginPanelHostTv.setText("当前网站：" + host + "（" + site.name + "）");
         if (!SiteAdapters.isSupported(site.host)) {
             loginPanelStateTv.setText("已收录，本版本暂不支持自动登录。\n仍可点右上角「管理账号」管理这个网站的账号。");
-            return;
-        }
-        if (!loginPanelUnlocked) {
-            loginPanelStateTv.setText("需要先完成系统锁屏验证，才能显示这个网站的账号列表。");
-            if (!loginAuthPending) {
-                mainHandler.post(new Runnable() {
-                    @Override
-                    public void run() {
-                        if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE && !loginPanelUnlocked && !loginAuthPending) {
-                            requestLoginPanelAuth("验证身份", "打开登录助手");
-                        }
-                    }
-                });
-            }
             return;
         }
         List<VaultStore.Account> accounts;
@@ -5654,7 +5545,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (vaultAuth != null) vaultAuth.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_OVERLAY_PERM) {
             awaitingOverlayGrant = false;
             if (Settings.canDrawOverlays(this)) {
@@ -6507,7 +6397,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         if (collectPanel != null && collectPanel.getVisibility() == View.VISIBLE) refreshCollectPanelUi();
         if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE
-                && !loginPanelUnlocked && !loginAuthPending
                 && loginAssistant != null && !loginAssistant.isRunning()) {
             refreshLoginPanelUi();
         }
@@ -6516,12 +6405,9 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onPause() {
         super.onPause();
-        // v1.11.0：离开前台即停止进行中的自动切换，并让登录助手账号列表失效，下次重新系统验证
+        // 离开前台即停止进行中的自动切换（账号列表不再因锁屏验证而失效）
         if (loginAssistant != null && loginAssistant.isRunning()) {
             loginAssistant.cancel();
-        }
-        if (!loginAuthPending) {
-            loginPanelUnlocked = false;
         }
         saveSelectionState();
         if (controller != null) controller.detach();
@@ -6539,7 +6425,6 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }
         if (scanner != null) scanner.cancel();
         if (loginAssistant != null) loginAssistant.cancel();
-        if (vaultAuth != null) vaultAuth.cancelPending();
         if (vaultStore != null) {
             vaultStore.close();
             vaultStore = null;

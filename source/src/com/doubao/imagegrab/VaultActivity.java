@@ -2,18 +2,19 @@ package com.doubao.imagegrab;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
-import android.provider.Settings;
 import android.text.InputType;
 import android.text.method.PasswordTransformationMethod;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewStructure;
 import android.view.Window;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -27,10 +28,11 @@ import android.widget.TextView;
 import java.util.List;
 
 /**
- * 账号管家（v1.11.0）：管理多个网站与账号，独立于浏览器。
+ * 账号管家（v1.11.0；v1.11.1 起不要求系统锁屏验证）。
  * - 窗口 FLAG_SECURE，禁止截图与最近任务缩略图
- * - 每次进入、从后台回到前台都重新做系统锁屏验证；取消验证不显示任何账号信息
+ * - 打开即可管理网站与账号；离开页面回来不重新验证、不关闭正在填写的表单
  * - 密码只写入 Keystore AES-GCM 加密库；编辑账号时密码留空表示不修改，不回显旧密码
+ * - 账号 / 密码输入框完全退出系统自动填充，避免弹出系统密码管理器与无关账号
  */
 public class VaultActivity extends Activity {
 
@@ -38,12 +40,8 @@ public class VaultActivity extends Activity {
     public static final String EXTRA_PREFILL_NAME = "prefill_name";
 
     private VaultStore store;
-    private VaultAuth auth;
     private LinearLayout bodyContainer;
     private TextView headerTitleTv;
-    private boolean unlocked = false;
-    private boolean needAuthOnResume = false;
-    private boolean noLockShown = false;
     private long openSiteId = 0;
 
     private boolean prefillHandled = false;
@@ -58,7 +56,6 @@ public class VaultActivity extends Activity {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         store = new VaultStore(this);
-        auth = new VaultAuth(this);
         Intent it = getIntent();
         if (it != null) {
             prefillUrl = it.getStringExtra(EXTRA_PREFILL_URL);
@@ -66,45 +63,14 @@ public class VaultActivity extends Activity {
             if (prefillUrl == null) prefillUrl = "";
             if (prefillName == null) prefillName = "";
         }
-        requestAuth();
-    }
-
-    @Override
-    protected void onResume() {
-        super.onResume();
-        if (unlocked) {
-            if (needAuthOnResume) {
-                needAuthOnResume = false;
-                lockAndReauth();
-            }
-            return;
-        }
-        if (noLockShown) {
-            // 用户可能刚从系统设置设置完锁屏回来
-            if (VaultAuth.isDeviceSecure(this)) {
-                noLockShown = false;
-                requestAuth();
-            }
-        }
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (unlocked && !auth.isInProgress()) {
-            needAuthOnResume = true;
-        }
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        auth.onActivityResult(requestCode, resultCode, data);
+        buildUnlockedUi();
+        handlePrefillOnce();
+        render();
     }
 
     @Override
     public void onBackPressed() {
-        if (unlocked && openSiteId != 0) {
+        if (openSiteId != 0) {
             openSiteId = 0;
             render();
             return;
@@ -115,55 +81,8 @@ public class VaultActivity extends Activity {
     @Override
     protected void onDestroy() {
         dismissActiveDialog();
-        if (auth != null) auth.cancelPending();
         if (store != null) store.close();
         super.onDestroy();
-    }
-
-    // ==================== 访问控制 ====================
-
-    private void requestAuth() {
-        if (auth.isInProgress()) return;
-        unlocked = false;
-        showLockedView("正在验证身份…");
-        auth.authenticate("验证身份", "访问账号管家", new VaultAuth.Callback() {
-            @Override
-            public void onSuccess() {
-                if (isFinishing() || isDestroyed()) return;
-                unlocked = true;
-                noLockShown = false;
-                buildUnlockedUi();
-                handlePrefillOnce();
-                render();
-            }
-
-            @Override
-            public void onCancel() {
-                finish();
-            }
-
-            @Override
-            public void onFailed(String message) {
-                if (isFinishing() || isDestroyed()) return;
-                unlocked = false;
-                showLockedView("系统验证未通过\n可以点击下方按钮重新验证");
-                addRetryButton();
-            }
-
-            @Override
-            public void onNoLock() {
-                unlocked = false;
-                noLockShown = true;
-                showNoLockView();
-            }
-        });
-    }
-
-    private void lockAndReauth() {
-        unlocked = false;
-        dismissActiveDialog();
-        openSiteId = 0;
-        requestAuth();
     }
 
     private void dismissActiveDialog() {
@@ -178,129 +97,6 @@ public class VaultActivity extends Activity {
             }
             activeDialog = null;
         }
-    }
-
-    private void showLockedView(String msg) {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0xFF0D0D0F);
-        root.setPadding(dp(28), dp(28), dp(28), dp(28));
-        TextView tv = new TextView(this);
-        tv.setText(msg);
-        tv.setTextColor(0xFFEAEAEA);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        tv.setGravity(Gravity.CENTER);
-        tv.setLineSpacing(0, 1.25f);
-        root.addView(tv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        setContentView(root);
-    }
-
-    private void addRetryButton() {
-        View rootView = ((ViewGroup) findViewById(android.R.id.content)).getChildAt(0);
-        if (!(rootView instanceof LinearLayout)) return;
-        LinearLayout root = (LinearLayout) rootView;
-        Button retry = mkBtn("重新验证");
-        retry.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                requestAuth();
-            }
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(180), dp(44));
-        lp.topMargin = dp(18);
-        root.addView(retry, lp);
-        Button close = mkBtn("关闭");
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(dp(180), dp(44));
-        lp2.topMargin = dp(10);
-        root.addView(close, lp2);
-    }
-
-    private void showNoLockView() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0xFF0D0D0F);
-        root.setPadding(dp(26), dp(26), dp(26), dp(26));
-
-        TextView title = new TextView(this);
-        title.setText("需要先设置安全锁屏");
-        title.setTextColor(Color.WHITE);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        title.getPaint().setFakeBoldText(true);
-        title.setGravity(Gravity.CENTER);
-        root.addView(title);
-
-        TextView desc = new TextView(this);
-        desc.setText("账号管家保存网站密码，必须先用系统锁屏（密码、图案、PIN 或指纹）保护。\n\n"
-                + "设备当前没有设置安全锁屏，因此不能进入账号管家，也不能保存或自动使用密码。\n"
-                + "请先到系统设置里设置锁屏，再回来重试。");
-        desc.setTextColor(0xFFB8B8BD);
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        desc.setGravity(Gravity.CENTER);
-        desc.setLineSpacing(0, 1.25f);
-        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(14);
-        root.addView(desc, dlp);
-
-        Button go = mkBtn("去系统设置设置锁屏");
-        go.setTextColor(Color.WHITE);
-        go.setBackground(roundBg(0xFF0A84FF, 10));
-        go.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                try {
-                    startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
-                } catch (Throwable t) {
-                    try {
-                        startActivity(new Intent(Settings.ACTION_SETTINGS));
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        });
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        glp.topMargin = dp(20);
-        root.addView(go, glp);
-
-        Button retry = mkBtn("我已设置，重新验证");
-        retry.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                if (VaultAuth.isDeviceSecure(VaultActivity.this)) {
-                    noLockShown = false;
-                    requestAuth();
-                } else {
-                    showNoLockView();
-                }
-            }
-        });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46));
-        rlp.topMargin = dp(10);
-        root.addView(retry, rlp);
-
-        Button close = mkBtn("关闭");
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override
-            public void onClick(View v) {
-                finish();
-            }
-        });
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
-        clp.topMargin = dp(10);
-        root.addView(close, clp);
-
-        setContentView(root);
     }
 
     // ==================== 主界面 ====================
@@ -369,7 +165,7 @@ public class VaultActivity extends Activity {
         bodyContainer.post(new Runnable() {
             @Override
             public void run() {
-                if (!isFinishing() && unlocked && openSiteId == 0) {
+                if (!isFinishing() && openSiteId == 0) {
                     showSiteDialog(null, defaultName, url);
                 }
             }
@@ -377,7 +173,7 @@ public class VaultActivity extends Activity {
     }
 
     private void render() {
-        if (!unlocked || bodyContainer == null) return;
+        if (bodyContainer == null) return;
         dismissActiveDialog();
         bodyContainer.removeAllViews();
         if (openSiteId > 0) renderDetail(); else renderSiteList();
@@ -407,7 +203,7 @@ public class VaultActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
 
         TextView tip = addText(bodyContainer,
-                "账号与密码使用系统密钥（Android Keystore AES-256-GCM）加密保存；进入账号管家与自动登录前都需要系统锁屏验证。",
+                "账号与密码使用系统密钥（Android Keystore AES-256-GCM）加密保存在本机；输入框已关闭系统自动填充，不会弹出手机里其他应用的保存密码。",
                 0xFF8E8E93, 12);
         LinearLayout.LayoutParams tlp = (LinearLayout.LayoutParams) tip.getLayoutParams();
         tlp.topMargin = dp(10);
@@ -760,11 +556,11 @@ public class VaultActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         form.setPadding(dp(20), dp(8), dp(20), dp(6));
 
-        EditText labelEt = mkInput("备注名（选填，例如主账号）", InputType.TYPE_CLASS_TEXT, false);
+        EditText labelEt = mkInput("备注名（选填，例如主账号）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false);
         if (editing != null) labelEt.setText(editing.label);
         form.addView(labelEt);
 
-        final EditText accountEt = mkInput("登录账号（手机号 / 邮箱 / 用户名）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, false);
+        final EditText accountEt = mkInput("登录账号（手机号 / 邮箱 / 用户名）", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, false);
         accountEt.setSingleLine(true);
         if (editing != null) accountEt.setText(editing.account);
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
@@ -772,12 +568,14 @@ public class VaultActivity extends Activity {
         alp.topMargin = dp(10);
         form.addView(accountEt, alp);
 
+        // 不声明为系统密码输入类型：仅用 PasswordTransformationMethod 遮蔽显示，
+        // 彻底避免系统密码管理器 / 自动填充在点输入框时弹出「保存的密码 / 其他账号」和生物验证。
         final EditText pwdEt = mkInput(editing == null ? "密码（必填）" : "新密码（留空表示不修改）",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, true);
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS, true);
         pwdEt.setSingleLine(true);
         pwdEt.setSaveEnabled(false);
         pwdEt.setTransformationMethod(PasswordTransformationMethod.getInstance());
-        pwdEt.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        pwdEt.setImeOptions(EditorInfo.IME_ACTION_DONE | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44));
         plp.topMargin = dp(10);
@@ -954,7 +752,7 @@ public class VaultActivity extends Activity {
     }
 
     private EditText mkInput(String hint, int inputType, boolean password) {
-        EditText et = new EditText(this);
+        NoAutofillEditText et = new NoAutofillEditText(this);
         et.setHint(hint);
         et.setHintTextColor(0xFF8E8E93);
         et.setTextColor(Color.WHITE);
@@ -962,15 +760,40 @@ public class VaultActivity extends Activity {
         et.setInputType(inputType);
         et.setSingleLine(true);
         et.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
-        if (password) {
-            et.setAutofillHints(new String[0]);
-            et.setSaveEnabled(false);
-        }
+        et.setSaveEnabled(false);
+        et.setImeOptions(EditorInfo.IME_ACTION_NEXT
+                | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING | EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         et.setBackground(roundBg(0xFF2A2A2D, 8));
         et.setPadding(dp(12), dp(10), dp(12), dp(10));
         et.setLayoutParams(new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44)));
         return et;
+    }
+
+    /**
+     * 自定义输入框：不向系统自动填充框架暴露任何字段信息。
+     * Android 对密码类型输入框会无视 importantForAutofill=no 继续弹出系统密码库，
+     * 因此这里同时从输入类型与 View 自动填充结构两层退出系统自动填充。
+     */
+    private static class NoAutofillEditText extends EditText {
+        NoAutofillEditText(Context c) {
+            super(c);
+        }
+
+        @Override
+        public int getAutofillType() {
+            return AUTOFILL_TYPE_NONE;
+        }
+
+        @Override
+        public void onProvideAutofillStructure(ViewStructure structure, int flags) {
+            // 不提供任何自动填充节点信息
+        }
+
+        @Override
+        public void onProvideAutofillVirtualStructure(ViewStructure structure, int flags) {
+            // 不提供任何自动填充节点信息
+        }
     }
 
     private GradientDrawable roundBg(int color, int radiusDp) {

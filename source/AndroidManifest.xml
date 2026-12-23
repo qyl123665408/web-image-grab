@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.doubao.imagegrab"
-    android:versionCode="16"
-    android:versionName="1.11.0">
+    android:versionCode="17"
+    android:versionName="1.11.1">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -14,8 +14,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- v1.11.0 账号管家：系统锁屏/生物识别验证（普通权限，不申请无障碍等） -->
-    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- v1.11.1 起账号管家与登录助手不再要求系统锁屏/生物识别验证，已移除 USE_BIOMETRIC -->
 
     <!-- Android 11+ 包可见性：用于解析漫藏正式版 / 调试版的显式导入组件（V1 ExternalImportActivity、V2 ExternalBatchAppendActivity） -->
     <queries>
@@ -49,7 +48,7 @@
             android:taskAffinity="com.doubao.imagegrab.collect"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
 
-        <!-- 账号管家：非导出，仅应用内打开；每次进入均要求系统锁屏验证，窗口设置 FLAG_SECURE -->
+        <!-- 账号管家：非导出，仅应用内打开；v1.11.1 起不需要系统锁屏验证，窗口设置 FLAG_SECURE -->
         <activity
             android:name=".VaultActivity"
             android:exported="false"

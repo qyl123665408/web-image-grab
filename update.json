@@ -1,14 +1,14 @@
 {
-  "versionCode": 16,
-  "versionName": "1.11.0",
+  "versionCode": 17,
+  "versionName": "1.11.1",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.1.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
-  "apkSha256": "e35329b931bd33140d839bff3ecd97de05b55fd762436e0f4decb3e2d6938f1c",
-  "notes": "v1.11.0 账号管家 + 内置浏览器登录助手：\n1. 工具栏第 5 键「账号」：独立加密账号库（Android Keystore AES-256-GCM、独立 vault.db、禁止截屏），打开与回前台需系统锁屏验证，按网站保存多个账号（增删改、编辑密码留空不改）\n2. 选账号后自动切换：未登录直接登录，已登录先退出再登录；通用可见文字识别（不依赖特定站点），自动处理「密码登录」切换、模态确认与网页 confirm 退出确认\n3. 安全停下：仅 HTTPS 同主机自动填写，不读取/导出 Cookie；遇到验证码、未勾选协议、短信二次验证、密码错误、多个候选或入口变化会停止并说明原因；不改变原有抓图、下载、压缩包、漫藏与悬浮收图功能"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
+  "apkSha256": "e707d6aac70dfcf935df7b6863034d02121a55685f1f1f79567e961d03c4a624",
+  "notes": "v1.11.1 修复账号管家输入框 bug：\n1. 取消账号管家与登录助手的全部系统锁屏 / 人脸 / 指纹 / 密码验证（打开即用），切后台回来不再重新上锁或关闭正在填写的表单\n2. 彻底关闭输入框系统自动填充：不再弹出手机里其他应用保存的「使用保存的密码 / 手动输入 / 其他账号」，也不会触发验证失败导致不能输入、反复重开添加账号\n3. 账号密码仍用 Android Keystore 加密保存在 vault.db，原有抓图、下载、压缩包、漫藏、悬浮收图功能不变；直接覆盖安装即可"
 }
