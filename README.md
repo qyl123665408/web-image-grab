@@ -10,6 +10,7 @@
 
 - 最新安装包：**`apk/WebImageGrab-v1.11.0.apk`**（历史版本 `apk/WebImageGrab-v1.10.0.apk`、`v1.9.0`、`v1.8.1`、`v1.8.0`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
+- GitHub Release：[v1.11.0](https://github.com/qyl123665408/web-image-grab/releases/tag/v1.11.0)（APK 与 `update.json` 附件，SHA-256 `e35329b931bd33140d839bff3ecd97de05b55fd762436e0f4decb3e2d6938f1c`）。
 - 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 208.6 KB（213597 字节）。
 
 > ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装新版。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装（数据库增量升级，保留历史下载记录）。
