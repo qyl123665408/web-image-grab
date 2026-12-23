@@ -1,14 +1,14 @@
 {
-  "versionCode": 18,
-  "versionName": "1.11.2",
+  "versionCode": 19,
+  "versionName": "1.12.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.2.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
-  "apkSha256": "9066e8fe0c073bb92504d531ab3c9e2805077160deffeabe389951274d1e5742",
-  "notes": "v1.11.2 修复登录助手在部分站点找不到 / 匹配到多个账号输入框的问题：\n1. 账号框识别支持输入框旁 span/div 里的自定义占位文字（如「请输入账号 / 手机号」），优先当前屏幕内、与密码框同一表单/字段组、紧邻密码框上方且同一列的输入框\n2. 页面同时渲染账号登录与手机登录两套表单时忽略屏幕外隐藏表单，屏幕外验证码 / 图形验证组件也不再误报\n3. 登录按钮优先密码框下方同一列的提交按钮，避免误点页头「登录」入口；登录成功后即使「我的」页不直接显示「退出登录」，只要登录表单消失且页面不再显示「请登录」也会正确确认成功\n4. 账号 / 按钮失败提示区分「没有找到」与「匹配到多个」；不改现有功能，直接覆盖安装即可"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
+  "apkSha256": "fab6b513e61229b820a5a23bd535bfeb35829fc6772c174b3a3dc7bc72405c64",
+  "notes": "v1.12.0 提前适配常见的退出登录 / 切换账号路径，避免「退出登录藏在设置里」时切换失败：\n1. 「我的」页找不到退出登录/切换账号时，会先滚到底一次，再依次尝试：切换账号 / 更换账号 / 登录其他账号 / 添加账号 → 账号与安全 / 账号管理 / 安全中心 → 系统设置 / 设置；最多 4 层，已点过的类别不重复点\n2. 兼容常见确认方式：DOM 确认弹窗、原生 JS confirm（退出当前账号 / 更换账号 / 切换账号）；只在用户点击切换后自动确认\n3. 我的页、设置页只点安全白名单文字，绝不点击注销账号、删除账号、解绑手机、修改密码、退出应用等危险入口；多个入口分不清时停下提示\n4. 默认短信/验证码登录时支持更多「密码登录 / 使用密码登录 / 用户名登录 / 账号登录」切换标签；顶部没有登录入口时兼容页面中部登录入口\n5. 账号框、登录按钮继续沿用 v1.11.2 的自定义占位、隐藏双表单、页头登录按钮修复；不改数据库与权限，直接覆盖安装即可"
 }

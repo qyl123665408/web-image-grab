@@ -7,10 +7,12 @@ import android.os.SystemClock;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.util.HashSet;
 
 /**
  * 账号切换状态机（v1.11.0）：登录助手只负责编排，不直接持有界面。
@@ -40,7 +42,8 @@ public class LoginAssistantController {
         WAIT_RESULT,
         LOGOUT_SCROLL,
         LOGOUT_CLICK,
-        WAIT_LOGOUT_CONFIRM
+        WAIT_LOGOUT_CONFIRM,
+        WAIT_ACCOUNT_NAV
     }
 
     private static final long TOTAL_TIMEOUT_MS = 120000;
@@ -90,6 +93,9 @@ public class LoginAssistantController {
     private long verifyMeClickedAt = 0;
     private int verifyMeClicks = 0;
     private int emptyInspectCount = 0;
+    private boolean profileScrolled = false;
+    private int accountNavAttempts = 0;
+    private final HashSet<String> accountNavSkip = new HashSet<>();
 
     private final Runnable tickRunnable = new Runnable() {
         @Override
@@ -189,6 +195,9 @@ public class LoginAssistantController {
         verifyMeClickedAt = 0;
         verifyMeClicks = 0;
         emptyInspectCount = 0;
+        profileScrolled = false;
+        accountNavAttempts = 0;
+        accountNavSkip.clear();
         sessionStartedAt = SystemClock.uptimeMillis();
         state = State.INSPECT;
         stateStartedAt = sessionStartedAt;
@@ -252,10 +261,19 @@ public class LoginAssistantController {
     /** MainActivity.WebChromeClient.onJsConfirm 调用；只在退出登录且文本含“退出登录”时自动确认。 */
     public boolean onJsConfirm(String message) {
         if (!running) return false;
-        if ((state == State.WAIT_LOGOUT_CONFIRM || state == State.LOGOUT_CLICK)
-                && message != null && message.contains("退出登录")) {
+        if ((state == State.WAIT_LOGOUT_CONFIRM || state == State.LOGOUT_CLICK
+                || state == State.AFTER_CLICK_ME || state == State.WAIT_ACCOUNT_NAV)
+                && message != null
+                && (message.contains("退出登录") || message.contains("退出当前账号")
+                || message.contains("退出账号") || message.contains("退出帐号")
+                || message.contains("切换账号") || message.contains("切换帐号")
+                || message.contains("更换账号") || message.contains("更换帐号"))) {
             jsConfirmAccepted = true;
             if (state == State.LOGOUT_CLICK) state = State.WAIT_LOGOUT_CONFIRM;
+            if (message.contains("退出") && (state == State.AFTER_CLICK_ME || state == State.WAIT_ACCOUNT_NAV)) {
+                clickedLogout = true;
+                logoutClickAt = SystemClock.uptimeMillis();
+            }
             stateDeadline = SystemClock.uptimeMillis() + 10000;
             return true;
         }
@@ -343,6 +361,9 @@ public class LoginAssistantController {
                 break;
             case WAIT_LOGOUT_CONFIRM:
                 stepWaitLogoutConfirm();
+                break;
+            case WAIT_ACCOUNT_NAV:
+                stepWaitAccountNav();
                 break;
             default:
                 fail("未知状态，已停止");
@@ -545,7 +566,153 @@ public class LoginAssistantController {
                     fail("底部「我 / 我的」入口不唯一，无法确定要点击哪一个");
                     return;
                 }
-                scheduleTick(500);
+                // 先滚动一次，兼容「退出登录」在页面底部懒加载的情况
+                if (!profileScrolled) {
+                    profileScrolled = true;
+                    runJsStep("scroll_bottom", null, new StepCallback() {
+                        @Override
+                        public void onResult(JSONObject scrollRes) {
+                            if (!running) return;
+                            scheduleTick(450);
+                        }
+                    });
+                    return;
+                }
+                // 我的页没有直接显示退出登录 / 登录入口：进入设置 / 账号与安全 / 切换账号等常见入口继续查找
+                stepAccountNav();
+            }
+        });
+    }
+
+    private void stepAccountNav() {
+        notifyStatus("正在查找退出登录 / 切换账号入口…", true);
+        JSONObject args = new JSONObject();
+        try {
+            JSONArray skip = new JSONArray();
+            for (String k : accountNavSkip) skip.put(k);
+            args.put("skipKinds", skip);
+        } catch (Throwable ignored) {
+        }
+        runJsStep("click_account_action", args, new StepCallback() {
+            @Override
+            public void onResult(JSONObject res) {
+                if (!running) return;
+                if (res.optString("error", "").length() > 0) {
+                    fail("页面脚本执行失败，请重试或手动完成");
+                    return;
+                }
+                if (res.optBoolean("clicked")) {
+                    String kind = res.optString("kind", "");
+                    if (!kind.isEmpty()) accountNavSkip.add(kind);
+                    long now = SystemClock.uptimeMillis();
+                    if ("logout".equals(kind)) {
+                        clickedLogout = true;
+                        logoutClickAt = now;
+                        clickedConfirm = false;
+                        notifyStatus("正在退出当前账号…", true);
+                        enter(State.WAIT_LOGOUT_CONFIRM, 10000);
+                        scheduleTick(500);
+                        return;
+                    }
+                    accountNavAttempts++;
+                    enter(State.WAIT_ACCOUNT_NAV, 12000);
+                    scheduleTick(450);
+                } else {
+                    String reason = res.optString("reason", "");
+                    if ("ambiguous".equals(reason)) {
+                        fail("页面上有多个「退出登录 / 切换账号 / 设置」入口，无法确定要点击哪一个");
+                    } else {
+                        fail("没有找到「退出登录 / 切换账号」入口，也未找到可进入的设置或账号安全入口，请手动退出或切换账号");
+                    }
+                }
+            }
+        });
+    }
+
+    private void stepWaitAccountNav() {
+        runJsStep("probe_profile", null, new StepCallback() {
+            @Override
+            public void onResult(JSONObject res) {
+                if (!running) return;
+                if (res.optString("error", "").length() > 0) {
+                    fail("页面脚本执行失败，请重试或手动完成");
+                    return;
+                }
+                String rej = checkResultUrl(res);
+                if (rej != null) {
+                    fail(rej);
+                    return;
+                }
+                int pwdCount = res.optInt("pwdCount", 0);
+                if (pwdCount > 1) {
+                    fail("页面上有多个密码输入框，已停止自动填写");
+                    return;
+                }
+                if (res.optBoolean("logoutAmbiguous")) {
+                    fail("页面上有多个「退出登录」入口，无法确定要点击哪一个");
+                    return;
+                }
+                if (pwdCount == 1) {
+                    String ch = res.optString("challenge", "");
+                    if (!ch.isEmpty()) {
+                        fail(manualReason(ch));
+                        return;
+                    }
+                    if (res.optBoolean("loginError")) {
+                        fail("页面显示账号或密码错误，请检查账号管家中的密码");
+                        return;
+                    }
+                    enter(State.FORM_READY, 8000);
+                    return;
+                }
+                boolean hasLogout = res.optBoolean("hasLogout");
+                boolean loginEntry = res.optBoolean("loginEntry");
+                if (hasLogout && loginEntry) {
+                    fail("页面同时出现登录入口和「退出登录」，无法判断登录状态");
+                    return;
+                }
+                if (hasLogout) {
+                    notifyStatus("正在退出当前账号…", true);
+                    enter(State.LOGOUT_CLICK, 8000);
+                    scheduleTick(450);
+                    return;
+                }
+                if (loginEntry) {
+                    enter(State.CLICK_LOGIN_ENTRY, 8000);
+                    return;
+                }
+                if (res.optBoolean("hasLogoutConfirm")) {
+                    long now = SystemClock.uptimeMillis();
+                    runJsStep("click_logout_confirm", null, new StepCallback() {
+                        @Override
+                        public void onResult(JSONObject confRes) {
+                            if (!running) return;
+                            if (confRes.optBoolean("clicked")) {
+                                clickedConfirm = true;
+                                clickedLogout = true;
+                                confirmClickAt = SystemClock.uptimeMillis();
+                                logoutClickAt = confirmClickAt;
+                                enter(State.WAIT_LOGOUT_CONFIRM, 10000);
+                                scheduleTick(500);
+                            } else if ("ambiguous".equals(confRes.optString("reason", ""))) {
+                                fail("切换账号 / 退出确认弹层有多个确认按钮，无法确定要点击哪一个");
+                            } else {
+                                scheduleTick(500);
+                            }
+                        }
+                    });
+                    return;
+                }
+                long now = SystemClock.uptimeMillis();
+                if (now - stateStartedAt < 1100) {
+                    scheduleTick(450);
+                    return;
+                }
+                if (accountNavAttempts >= 4) {
+                    fail("进入设置 / 账号页后仍未找到「退出登录」或「切换账号」入口，请手动退出后重试");
+                    return;
+                }
+                stepAccountNav();
             }
         });
     }
@@ -1077,6 +1244,8 @@ public class LoginAssistantController {
             case LOGOUT_CLICK:
             case WAIT_LOGOUT_CONFIRM:
                 return "退出超时：页面没有回到未登录状态";
+            case WAIT_ACCOUNT_NAV:
+                return "进入设置 / 账号页后查找退出登录超时，请手动完成";
             default:
                 return "操作超时，已停止";
         }

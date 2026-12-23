@@ -1,21 +1,32 @@
 /*
- * 网页抓图 v1.11.2 登录助手页面脚本（通用「我的」页文字识别适配器）
+ * 网页抓图 v1.12.0 登录助手页面脚本（通用「我的」页文字识别适配器）
  * 设计原则：
  * - 只读取当前顶层页面的可见 DOM 文字与结构，不访问 iframe / shadow DOM / Cookie / localStorage
  * - 不包含任何站点密码或固定密钥；密码只在 fill_form 调用参数里短暂出现，绝不写入属性/存储/返回值/日志
  * - 所有查找都要求「可见、启用、文字精确匹配、候选唯一」；找不到或出现多个候选就返回失败，交给原生停止
  * - 表单字段优先匹配当前视口内、与密码框同一表单/字段组、紧邻密码框上方的输入框，
  *   避免页面同时渲染「账号登录 / 手机登录」两套表单时把隐藏/屏幕外的另一套误判为多个候选
+ * - 账号切换支持常见网页路径：我的页退出登录 / 我的页切换账号 / 系统设置 → 更换账号或退出登录 /
+ *   我的页 → 账号与安全 / 账号管理 → 退出登录；只点击安全白名单文字，绝不点注销账号、删除账号
  * - 每一步只返回非敏感结果对象，由原生按一次性随机键 window[key] 读取
  */
 (function () {
-    if (window.__wigLH && window.__wigLH.version >= 2) return 'ok';
+    if (window.__wigLH && window.__wigLH.version >= 3) return 'ok';
 
     var S = {
         ME_TEXTS: ['我', '我的'],
-        LOGOUT_TEXTS: ['退出登录', '退出帐号', '退出账号', '退出当前账号'],
-        LOGIN_ENTRY_TEXTS: ['登录', '立即登录', '请登录', '点击登录', '去登录', '登录/注册', '登录｜注册'],
-        PASSWORD_TAB_TEXTS: ['密码登录', '账号登录', '账号密码登录', '密码/账号登录'],
+        // 明确会退出当前登录态的文字；不含「退出」「注销账号」「删除账号」等危险/歧义词
+        LOGOUT_TEXTS: ['退出登录', '退出登陆', '退出帐号', '退出账号', '退出当前账号', '退出当前帐号', '退出此账号', '退出此帐号', '安全退出', '注销登录'],
+        // 直接切换/更换账号入口（可能直接打开登录页，也可能进入账号管理页）
+        SWITCH_TEXTS: ['切换账号', '切换帐号', '更换账号', '更换帐号', '账号切换', '帐号切换', '登录其他账号', '登录其他帐号', '使用其他账号登录'],
+        // 账号列表页的新增账号入口
+        ADD_ACCOUNT_TEXTS: ['添加账号', '添加帐号', '新增账号', '新增帐号'],
+        // 账号安全/账号管理父级入口，只在进入设置类页面后作为导航层级
+        ACCOUNT_CENTER_TEXTS: ['账号与安全', '帐号与安全', '账户与安全', '帐户与安全', '账号安全', '帐号安全', '账号管理', '帐号管理', '账户管理', '账号设置', '帐号设置', '账户设置', '安全中心', '账号中心', '用户中心', '登录与安全', '登录管理'],
+        // 设置父级入口
+        SETTINGS_TEXTS: ['系统设置', '设置', '通用设置', '个人设置', '我的设置'],
+        LOGIN_ENTRY_TEXTS: ['登录', '立即登录', '请登录', '点击登录', '去登录', '未登录', '登录/注册', '登录 / 注册', '登录｜注册', '登录 | 注册', '登录或注册', '登录/注册账号', '马上登录', '现在登录'],
+        PASSWORD_TAB_TEXTS: ['密码登录', '密码登陆', '账号登录', '账号登陆', '账号密码登录', '密码/账号登录', '密码 / 账号登录', '使用密码登录', '用密码登录', '用户名登录'],
         LOGIN_BUTTON_TEXTS: ['登录', '立即登录', '登 录']
     };
 
@@ -140,6 +151,7 @@
         for (var i = 0; i < raw.length; i++) {
             // 退出确认弹层里的“退出登录”按钮不算个人中心页的已登录标记
             var el = raw[i];
+            if (!inHorizontalViewport(el)) continue;
             var dlg = el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],[class*="modal" i],[class*="dialog" i],[class*="popup" i],[class*="sheet" i],[class*="confirm" i],[class*="alert" i],[class*="overlay" i]');
             if (dlg) continue;
             list.push(el);
@@ -150,12 +162,59 @@
         return { status: 'ambiguous', el: null };
     }
 
+    function inOverlay(el) {
+        return !!el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],[class*="modal" i],[class*="dialog" i],[class*="popup" i],[class*="sheet" i],[class*="confirm" i],[class*="alert" i],[class*="overlay" i]');
+    }
+
+    function findNavByTexts(texts) {
+        var raw = findExact(texts);
+        var list = [];
+        for (var i = 0; i < raw.length; i++) {
+            var el = raw[i];
+            if (inOverlay(el)) continue;
+            if (!inHorizontalViewport(el)) continue;
+            list.push(el);
+        }
+        if (list.length === 0) return { status: 'none', el: null };
+        if (list.length === 1) return { status: 'one', el: list[0] };
+        var v = viewportInfo();
+        var scored = [];
+        for (var j = 0; j < list.length; j++) {
+            var e = list[j], r = e.getBoundingClientRect();
+            var score = 0;
+            if (inViewport(e)) score += 30;
+            if (r.top > v.vh * 0.08 && r.top < v.vh * 0.94) score += 10;
+            if (e.closest('li,a,button,[role="button"],[role="menuitem"],[class*="item" i],[class*="cell" i],[class*="row" i],[class*="menu" i]')) score += 20;
+            if (e.closest('header,nav,footer,[class~="top"],[class*="header" i],[class*="topbar" i],[class*="top-bar" i],[class*="tabbar" i],[class*="bottom" i]')) score -= 35;
+            var cls = ((e.className && typeof e.className === 'string' ? e.className : '') + ' ' + (e.id || '')).toLowerCase();
+            if (/setting|account|logout|switch|menu|item|cell/.test(cls)) score += 15;
+            scored.push({ el: e, score: score });
+        }
+        scored.sort(function (a, b) { return b.score - a.score; });
+        if (scored[0].score >= 20 && scored[0].score - scored[1].score >= 20) {
+            return { status: 'one', el: scored[0].el };
+        }
+        return { status: 'ambiguous', el: null };
+    }
+
     function findLoginEntry() {
         var list = findExact(S.LOGIN_ENTRY_TEXTS);
+        var v = viewportInfo();
         var top = [];
         for (var i = 0; i < list.length; i++) {
             if (!inHorizontalViewport(list[i])) continue;
             if (inTopDocumentArea(list[i])) top.push(list[i]);
+        }
+        // 顶部没有登录入口时，允许使用当前屏幕内、非底栏的登录入口（部分站点把「立即登录」放在头像卡片中部）
+        if (top.length === 0) {
+            for (var k = 0; k < list.length; k++) {
+                var e = list[k];
+                if (!inViewport(e)) continue;
+                var er = e.getBoundingClientRect();
+                if (er.top >= v.vh * 0.72) continue;
+                if (e.closest('footer,nav,[role="navigation"],[class*="bottom" i],[class*="tabbar" i]')) continue;
+                top.push(e);
+            }
         }
         if (top.length === 0) return { status: 'none', el: null };
         if (top.length === 1) return { status: 'one', el: top[0] };
@@ -428,11 +487,26 @@
 
     function findPasswordTab() {
         var list = findExact(S.PASSWORD_TAB_TEXTS);
+        if (list.length === 0) {
+            // 兼容「使用密码登录 / 用密码登录 / 用户名登录」等短标签，只接受短文本且唯一
+            var all = document.querySelectorAll('a,button,[role="tab"],[role="button"],li,span,div,p');
+            var picked = [];
+            for (var k = 0; k < all.length; k++) {
+                var el = all[k], t = textOf(el);
+                if (!t || t.length > 12) continue;
+                if (!/^(使用|用)?密码(登录|登陆)$|^(账号|账号密码)登录$|^用户名登录$/.test(t)) continue;
+                if (!isUsable(el)) continue;
+                if (!inHorizontalViewport(el)) continue;
+                picked.push(el);
+            }
+            list = dedupeDeepest(picked);
+        }
         if (list.length === 0) return { status: 'none', el: null };
         if (list.length === 1) return { status: 'one', el: list[0] };
-        // 优先使用「密码登录」
+        // 优先使用「密码登录 / 密码登陆 / 使用密码登录」
         for (var i = 0; i < list.length; i++) {
-            if (textOf(list[i]) === '密码登录') return { status: 'one', el: list[i] };
+            var tx = textOf(list[i]);
+            if (tx === '密码登录' || tx === '密码登陆' || tx === '使用密码登录' || tx === '用密码登录') return { status: 'one', el: list[i] };
         }
         return { status: 'ambiguous', el: null };
     }
@@ -532,7 +606,7 @@
             if (!isVisible(el)) continue;
             var txt = norm(el.textContent || '');
             if (!txt || txt.length < 4 || txt.length > 260) continue;
-            if (!/退出|退出登录|确认退出/.test(txt)) continue;
+            if (!/退出|退出登录|确认退出|切换账号|切换帐号|更换账号|更换帐号|确认切换/.test(txt)) continue;
             var r = el.getBoundingClientRect();
             if (r.width < 160 || r.height < 80) continue;
             roots.push(el);
@@ -541,7 +615,7 @@
         roots = dedupeDeepest(roots);
         if (roots.length === 0) return { status: 'none', el: null };
         var candidates = [];
-        var preferred = ['退出登录', '确认退出', '确定', '确认', '退出'];
+        var preferred = ['退出登录', '退出登陆', '确认退出', '确认切换', '确定切换', '确定', '确认', '退出', '切换'];
         for (var a = 0; a < roots.length; a++) {
             var root = roots[a];
             var els = root.querySelectorAll('button,a,[role="button"],input[type="button"],input[type="submit"],div,span');
@@ -647,6 +721,9 @@
                 return info;
             case 'probe_profile':
                 info = baseInfo();
+                var confProbe = findLogoutConfirm();
+                info.hasLogoutConfirm = confProbe.status === 'one';
+                info.logoutConfirmAmbiguous = confProbe.status === 'ambiguous';
                 info.challenge = detectChallenge(null);
                 info.loginError = detectLoginError();
                 info.pwdCount = visiblePasswordInputs().length;
@@ -675,6 +752,25 @@
                 var logout = findLogout();
                 if (logout.status !== 'one') return { done: true, clicked: false, reason: logout.status };
                 return { done: true, clicked: clickEl(logout.el) };
+            }
+            case 'click_account_action': {
+                var skip = (args && args.skipKinds && args.skipKinds.length) ? args.skipKinds : [];
+                var kinds = ['logout', 'switch', 'add_account', 'account_center', 'settings'];
+                var lastStatus = 'none';
+                for (var ki = 0; ki < kinds.length; ki++) {
+                    var kind = kinds[ki];
+                    if (skip.indexOf(kind) >= 0) continue;
+                    var found;
+                    if (kind === 'logout') found = findLogout();
+                    else if (kind === 'switch') found = findNavByTexts(S.SWITCH_TEXTS);
+                    else if (kind === 'add_account') found = findNavByTexts(S.ADD_ACCOUNT_TEXTS);
+                    else if (kind === 'account_center') found = findNavByTexts(S.ACCOUNT_CENTER_TEXTS);
+                    else found = findNavByTexts(S.SETTINGS_TEXTS);
+                    if (found.status === 'ambiguous') return { done: true, clicked: false, kind: kind, reason: 'ambiguous' };
+                    if (found.status === 'one') return { done: true, clicked: clickEl(found.el), kind: kind };
+                    lastStatus = found.status;
+                }
+                return { done: true, clicked: false, reason: lastStatus };
             }
             case 'click_logout_confirm': {
                 var conf = findLogoutConfirm();
@@ -723,7 +819,7 @@
     }
 
     window.__wigLH = {
-        version: 2,
+        version: 3,
         exec: function (action, args, key) {
             var out;
             try {
