@@ -1,13 +1,15 @@
 /*
- * 网页抓图 v1.11.0 登录助手页面脚本（通用「我的」页文字识别适配器）
+ * 网页抓图 v1.11.2 登录助手页面脚本（通用「我的」页文字识别适配器）
  * 设计原则：
  * - 只读取当前顶层页面的可见 DOM 文字与结构，不访问 iframe / shadow DOM / Cookie / localStorage
  * - 不包含任何站点密码或固定密钥；密码只在 fill_form 调用参数里短暂出现，绝不写入属性/存储/返回值/日志
  * - 所有查找都要求「可见、启用、文字精确匹配、候选唯一」；找不到或出现多个候选就返回失败，交给原生停止
+ * - 表单字段优先匹配当前视口内、与密码框同一表单/字段组、紧邻密码框上方的输入框，
+ *   避免页面同时渲染「账号登录 / 手机登录」两套表单时把隐藏/屏幕外的另一套误判为多个候选
  * - 每一步只返回非敏感结果对象，由原生按一次性随机键 window[key] 读取
  */
 (function () {
-    if (window.__wigLH && window.__wigLH.version === 1) return 'ok';
+    if (window.__wigLH && window.__wigLH.version >= 2) return 'ok';
 
     var S = {
         ME_TEXTS: ['我', '我的'],
@@ -63,6 +65,26 @@
 
     function isUsable(el) {
         return isVisible(el) && isEnabled(el);
+    }
+
+    function inViewport(el) {
+        try {
+            var r = el.getBoundingClientRect();
+            var v = viewportInfo();
+            return r.bottom > 0 && r.top < v.vh && r.right > 0 && r.left < v.vw;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function inHorizontalViewport(el) {
+        try {
+            var r = el.getBoundingClientRect();
+            var v = viewportInfo();
+            return r.right > 0 && r.left < v.vw;
+        } catch (e) {
+            return false;
+        }
     }
 
     function dedupeDeepest(nodes) {
@@ -132,6 +154,7 @@
         var list = findExact(S.LOGIN_ENTRY_TEXTS);
         var top = [];
         for (var i = 0; i < list.length; i++) {
+            if (!inHorizontalViewport(list[i])) continue;
             if (inTopDocumentArea(list[i])) top.push(list[i]);
         }
         if (top.length === 0) return { status: 'none', el: null };
@@ -181,7 +204,11 @@
     }
 
     function findMe() {
-        var list = findExact(S.ME_TEXTS);
+        var all = findExact(S.ME_TEXTS);
+        var list = [];
+        for (var k = 0; k < all.length; k++) {
+            if (inHorizontalViewport(all[k])) list.push(all[k]);
+        }
         if (list.length === 0) return { status: 'none', el: null };
         if (list.length === 1) return { status: 'one', el: list[0] };
         var scored = [];
@@ -194,22 +221,26 @@
     }
 
     function visiblePasswordInputs() {
-        var all = document.querySelectorAll('input[type="password"]');
-        var out = [];
+        var all = document.querySelectorAll('input[type="password"],input[type="PASSWORD"]');
+        var usable = [];
+        var inVp = [];
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
             if (el.disabled || el.readOnly) continue;
             if (!isUsable(el)) continue;
             var r = el.getBoundingClientRect();
             if (r.width < 30 || r.height < 12) continue;
-            out.push(el);
+            usable.push(el);
+            if (inViewport(el)) inVp.push(el);
         }
-        return out;
+        // 页面同时渲染两套登录表单时，优先使用当前屏幕内正在显示的那一套
+        return inVp.length > 0 ? inVp : usable;
     }
 
     function fieldLabel(el) {
         var parts = [];
         if (el.placeholder) parts.push(el.placeholder);
+        if (el.getAttribute('aria-placeholder')) parts.push(el.getAttribute('aria-placeholder'));
         if (el.getAttribute('aria-label')) parts.push(el.getAttribute('aria-label'));
         if (el.name) parts.push(el.name);
         if (el.id) parts.push(el.id);
@@ -225,7 +256,47 @@
         if (closestLabel && (closestLabel.textContent || '').length <= 40) {
             parts.push(closestLabel.textContent || '');
         }
+        // 自定义占位文字：部分 H5 页面把「请输入账号/手机号」画在旁边的 span/div 里，
+        // 而不是写在 input 的 placeholder 属性上。读取只包含当前这一个输入框的最近 2 层容器文字。
+        try {
+            var p = el.parentElement;
+            for (var depth = 0; p && depth < 3; depth++) {
+                var ins = p.querySelectorAll('input');
+                if (ins.length === 1) {
+                    var ptxt = norm(p.textContent || '');
+                    if (ptxt && ptxt.length <= 60) parts.push(ptxt);
+                }
+                p = p.parentElement;
+            }
+        } catch (e) {
+        }
+        var sib = el.previousElementSibling;
+        for (var s = 0; sib && s < 2; s++) {
+            var st = norm(sib.textContent || '');
+            if (st && st.length <= 40) parts.push(st);
+            sib = sib.previousElementSibling;
+        }
+        var next = el.nextElementSibling;
+        if (next) {
+            var nt = norm(next.textContent || '');
+            if (nt && nt.length <= 40) parts.push(nt);
+        }
         return parts.join(' ');
+    }
+
+    function sameFieldGroup(el, pwd) {
+        if (!el || !pwd) return false;
+        if (el.form && pwd.form && el.form === pwd.form) return true;
+        var p = el.parentElement;
+        for (var i = 0; p && i < 4; i++) {
+            if (p.contains(pwd)) {
+                // 容器里同时包含其它密码框则说明不是同一组字段
+                var pwds = p.querySelectorAll('input[type="password"]');
+                return pwds.length <= 1;
+            }
+            p = p.parentElement;
+        }
+        return false;
     }
 
     function isSearchLike(el) {
@@ -246,6 +317,9 @@
     function findAccountInput(pwd) {
         var all = document.querySelectorAll('input');
         var scored = [];
+        var rp = pwd.getBoundingClientRect();
+        var pcx = (rp.left + rp.right) / 2;
+        var v = viewportInfo();
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
             var type = (el.getAttribute('type') || 'text').toLowerCase();
@@ -255,25 +329,41 @@
             var r = el.getBoundingClientRect();
             if (r.width < 60 || r.height < 16) continue;
             if (isSearchLike(el)) continue;
-            var meta = fieldLabel(el).toLowerCase();
+            var meta = (fieldLabel(el) + ' ' + (el.className || '') + ' ' + (el.getAttribute('data-placeholder') || '')).toLowerCase();
             var score = 0;
-            if (/账号|帐号|用户名|手机号|手机|邮箱|account|username|user|email|phone|mobile|tel|login/.test(meta)) score += 60;
-            if (/验证码|验证码|captcha|smscode|verifycode|otp|验证/.test(meta)) score -= 120;
+            var labelHit = /账号|帐号|用户名|手机号|手机|邮箱|account|username|user|email|phone|mobile|tel|login/.test(meta);
+            if (labelHit) score += 65;
+            if (/验证码|邀请码|推荐码|优惠码|captcha|smscode|verifycode|verify_code|otp|one-time|mfa|动态码/.test(meta)) score -= 150;
+            // 屏幕外 / 被隐藏的第二套表单（如账号登录与手机登录同时存在）降权
+            var vp = inViewport(el);
+            if (vp) score += 45;
+            else if (r.bottom <= 0 || r.top >= v.vh || r.right <= 0 || r.left >= v.vw) score -= 70;
             var sameForm = el.form && pwd.form && el.form === pwd.form;
             if (sameForm) score += 25;
+            else if (sameFieldGroup(el, pwd)) score += 20;
+            // 纵向关系：账号框通常在密码框正上方，距离越近越可信；在密码框下方则明显不寻常
+            var gap = rp.top - r.bottom; // >0 表示在密码框上方
+            if (gap >= -24 && gap <= 160) score += 30;
+            else if (gap > 160 && gap <= 320) score += 15;
+            else if (gap < -24) score -= 25;
+            // 与密码框水平对齐（同一列）更可能是同一表单
+            var cx = (r.left + r.right) / 2;
+            if (Math.abs(cx - pcx) <= 48) score += 15;
             var d = verticalDistance(el, pwd);
-            if (d <= 180) score += 25;
-            else if (d <= 360) score += 10;
-            // 通常账号框在密码框上方或紧邻
-            var rp = pwd.getBoundingClientRect();
-            if (r.bottom <= rp.bottom + 10) score += 10;
-            scored.push({ el: el, score: score, dist: d });
+            scored.push({ el: el, score: score, dist: d, gap: Math.abs(gap), vp: vp, labelHit: labelHit });
         }
         if (scored.length === 0) return { status: 'none', el: null };
         scored.sort(function (a, b) { return (b.score - a.score) || (a.dist - b.dist); });
         if (scored[0].score < 40) return { status: 'none', el: null };
-        if (scored.length >= 2 && scored[0].score === scored[1].score && Math.abs(scored[0].dist - scored[1].dist) < 40) {
-            return { status: 'ambiguous', el: null };
+        if (scored.length >= 2) {
+            var first = scored[0], second = scored[1];
+            var scoreDiff = first.score - second.score;
+            if (scoreDiff < 10) {
+                // 分数接近时：明显更贴近密码框（正上方、同一列）的优先
+                if (first.vp === second.vp && first.gap + 20 < second.gap) return { status: 'one', el: first.el };
+                if (first.vp !== second.vp) return { status: 'one', el: first.el };
+                return { status: 'ambiguous', el: null };
+            }
         }
         return { status: 'one', el: scored[0].el };
     }
@@ -290,6 +380,7 @@
             if (!isUsable(el)) continue;
             var r = el.getBoundingClientRect();
             if (r.width < 24 || r.height < 16) continue;
+            if (!inHorizontalViewport(el)) continue;
             // 排除“密码登录/账号登录”切换标签
             if (/密码登录|账号登录|验证码登录|短信登录/.test(t)) continue;
             nodes.push(el);
@@ -310,9 +401,13 @@
             if (form && b.closest('form') === form) score += 30;
             var r = b.getBoundingClientRect(), rp = pwd.getBoundingClientRect();
             var d = verticalDistance(b, pwd);
-            if (d <= 320) score += 20;
-            if (r.top >= rp.bottom - 30) score += 15; // 登录按钮通常在密码框下方
+            if (d <= 320) score += 15;
+            if (r.top >= rp.top - 10) score += 20; // 登录按钮通常与密码框同区且在下方
+            else score -= 50; // 密码框上方/页头的「登录」入口不是表单提交按钮
+            if (r.top >= rp.bottom - 20) score += 20;
+            if (Math.abs((r.left + r.right) / 2 - (rp.left + rp.right) / 2) <= 48) score += 15;
             if (account && r.top >= account.getBoundingClientRect().bottom - 10) score += 5;
+            if (inViewport(b)) score += 25; else if (r.bottom <= 0 || r.top >= viewportInfo().vh) score -= 35;
             // 过宽的大容器不是按钮
             if (tagN === 'DIV' || tagN === 'SPAN') {
                 if (r.height > 120) score -= 80;
@@ -350,6 +445,7 @@
             var type = (el.getAttribute('type') || 'text').toLowerCase();
             if (type === 'password' || type === 'hidden' || type === 'checkbox' || type === 'radio' || type === 'submit' || type === 'button') continue;
             if (!isUsable(el)) continue;
+            if (!inViewport(el)) continue;
             var meta = fieldLabel(el);
             if (/验证码|captcha|smscode|verifycode|verify_code|otp|one-time|mfa|动态码/.test(meta)) return 'verify_input';
         }
@@ -360,7 +456,7 @@
         } catch (e) {
         }
         for (var j = 0; j < widgets.length; j++) {
-            if (isVisible(widgets[j])) {
+            if (isVisible(widgets[j]) && inViewport(widgets[j])) {
                 var r = widgets[j].getBoundingClientRect();
                 if (r.width >= 40 && r.height >= 24) return 'captcha_widget';
             }
@@ -627,7 +723,7 @@
     }
 
     window.__wigLH = {
-        version: 1,
+        version: 2,
         exec: function (action, args, key) {
             var out;
             try {

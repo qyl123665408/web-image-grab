@@ -718,6 +718,8 @@ public class LoginAssistantController {
         if (reason == null) reason = "";
         if ("missing_args".equals(reason)) return "凭据不完整，请重新录入账号";
         if (reason.startsWith("pwd_count_")) return "登录表单的密码输入框数量异常，已停止自动填写";
+        if ("account_none".equals(reason)) return "没有找到登录账号输入框，已停止自动填写";
+        if ("account_ambiguous".equals(reason)) return "匹配到多个登录账号输入框，已停止自动填写";
         if (reason.startsWith("account_")) return "没有唯一确定登录账号输入框，已停止自动填写";
         if (reason.startsWith("button_")) return "没有唯一确定登录按钮，已停止自动填写";
         if ("account_not_written".equals(reason)) return "登录账号未能写入表单，请手动完成";
@@ -847,6 +849,12 @@ public class LoginAssistantController {
                     }
                     if (loginEntry && !res.optBoolean("hasMe")) {
                         fail("登录未成功：页面仍显示登录入口");
+                        return;
+                    }
+                    // 部分站点登录后「我的」页不直接显示「退出登录」（例如藏在系统设置里），
+                    // 以「登录表单已消失 + 仍在带 我/我的 入口的页面 + 不再显示请登录」确认登录成功
+                    if (!loginEntry && res.optBoolean("hasMe") && pwdCount == 0) {
+                        finishSuccess("已登录 " + accountLabel);
                         return;
                     }
                     if (!loginEntry && res.optBoolean("hasMe") && verifyMeClicks < 2 && sinceMe > 3000) {

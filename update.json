@@ -1,14 +1,14 @@
 {
-  "versionCode": 17,
-  "versionName": "1.11.1",
+  "versionCode": 18,
+  "versionName": "1.11.2",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.1.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.2.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.1.apk",
-  "apkSha256": "e707d6aac70dfcf935df7b6863034d02121a55685f1f1f79567e961d03c4a624",
-  "notes": "v1.11.1 修复账号管家输入框 bug：\n1. 取消账号管家与登录助手的全部系统锁屏 / 人脸 / 指纹 / 密码验证（打开即用），切后台回来不再重新上锁或关闭正在填写的表单\n2. 彻底关闭输入框系统自动填充：不再弹出手机里其他应用保存的「使用保存的密码 / 手动输入 / 其他账号」，也不会触发验证失败导致不能输入、反复重开添加账号\n3. 账号密码仍用 Android Keystore 加密保存在 vault.db，原有抓图、下载、压缩包、漫藏、悬浮收图功能不变；直接覆盖安装即可"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.2.apk",
+  "apkSha256": "9066e8fe0c073bb92504d531ab3c9e2805077160deffeabe389951274d1e5742",
+  "notes": "v1.11.2 修复登录助手在部分站点找不到 / 匹配到多个账号输入框的问题：\n1. 账号框识别支持输入框旁 span/div 里的自定义占位文字（如「请输入账号 / 手机号」），优先当前屏幕内、与密码框同一表单/字段组、紧邻密码框上方且同一列的输入框\n2. 页面同时渲染账号登录与手机登录两套表单时忽略屏幕外隐藏表单，屏幕外验证码 / 图形验证组件也不再误报\n3. 登录按钮优先密码框下方同一列的提交按钮，避免误点页头「登录」入口；登录成功后即使「我的」页不直接显示「退出登录」，只要登录表单消失且页面不再显示「请登录」也会正确确认成功\n4. 账号 / 按钮失败提示区分「没有找到」与「匹配到多个」；不改现有功能，直接覆盖安装即可"
 }
