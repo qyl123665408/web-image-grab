@@ -1,14 +1,14 @@
 {
-  "versionCode": 14,
-  "versionName": "1.9.0",
+  "versionCode": 15,
+  "versionName": "1.10.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.9.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.10.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.9.0.apk",
-  "apkSha256": "6bd5eb1f5fae377d6b8cf8c5e4e164949c5299428544b57be985dcc4c605b5b5",
-  "notes": "v1.9.0 接入漫藏批量追加章节 V2 接口（漫藏 3.2.0+）：\n1. 压缩包面板新增「追加章节」入口：默认单选可追加 1 个压缩包（单章），点「☑ 多选」后可勾选多个压缩包按勾选顺序批量追加到同一本已有作品末尾\n2. 追加前输入目标漫画书名，直接调用漫藏 V2 APPEND_CHAPTERS_V2（显式组件 + ClipData + 临时读授权），不再需要先导出到文件夹再进漫藏手动批量导入；仍保留「导入漫藏」V1 单话导入 / 插入 / 新建能力\n3. 完整处理 V2 回执：新增话数、图片数、跳过重复话数，以及 duplicate / cancelled / invalid_input / busy / permission_denied / insufficient_space / failed / 结果未确认\n4. 不改数据库、不新增权限，直接覆盖安装"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
+  "apkSha256": "1e0e59a04f4784d320bedb97766116bd301c7707796424430d69dff12ca88060",
+  "notes": "v1.10.0 悬浮窗跨浏览器收图 + 漫藏总选书追加章节：\n1. 新工具栏「悬浮收图」：开启悬浮球后，在其他浏览器长按复制图片地址，点悬浮球（或面板按钮）读取一次剪贴板即可收进软件内「收图夹」（最多 500 张，不自动扫描网页/不截屏录屏/不用无障碍/不后台轮询剪贴板）；收图夹复用选图页的筛选、首尾连选、按宽度、排序、保存相册与打包 ZIP，取图不伪造 Referer\n2. 压缩包「追加章节」接入漫藏 3.6.0+ 总选书模式（SELECT_BOOK=true）：不用输入书名，直接进入漫藏「选择要追加的作品」页选择已有作品；单章与多选批量按勾选顺序追加保持不变，旧版漫藏仅在明确选择后回退输入书名\n3. 修复收图夹保存相册/打包 ZIP 误带网页 Referer 与标题的问题；新增悬浮窗、前台服务与通知权限，直接覆盖安装"
 }

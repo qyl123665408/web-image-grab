@@ -115,6 +115,20 @@ public class ThumbnailLoader {
         return cache.get(url);
     }
 
+    /** 清空内存缩略图/尺寸缓存（清空收图夹时调用；私有缓存目录中的临时文件本就随取随删）。 */
+    public void clearCache() {
+        try {
+            cache.evictAll();
+        } catch (Throwable ignored) {
+        }
+        synchronized (lock) {
+            try {
+                sizeCache.evictAll();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
     /** 返回已确认的原图尺寸副本 [宽, 高]；尚未确认返回 null。 */
     public int[] getCachedSize(String url) {
         synchronized (lock) {

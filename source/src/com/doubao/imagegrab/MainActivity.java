@@ -27,6 +27,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.TextUtils;
@@ -67,6 +68,9 @@ import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
@@ -84,12 +88,13 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 主界面（v1.9.0）：内置浏览器（含浏览记录与书签收藏）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
+ * 主界面（v1.10.0）：内置浏览器（含浏览记录与书签收藏）+ 悬浮收图（跨浏览器剪贴板收图夹）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
  * （顶部「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口，默认单选；导入漫藏保持 V1 单话导入/新建/插入；
- * 追加章节调用漫藏 V2 批量追加接口，支持单章或按勾选顺序批量追加到已有作品末尾；v1.8.1 修复长列表滚动被定时刷新弹回顶部）。
+ * 追加章节调用漫藏 V2 批量追加接口，支持单章或按勾选顺序批量追加到已有作品末尾；v1.10.0 起优先走 SELECT_BOOK 总选书模式）。
  * 模块：ImageScanner / ThumbnailLoader / WidthGroupController / SelectionManager / FileNameGenerator /
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
- * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ ImageSaver / UpdateManager / MancangV1 / MancangV2 / ArchiveBatchUtil。
+ * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ CollectStore（收图夹）/ FloatingBallService /
+ * CollectActivity / ClipboardImageParser / ImageUrlValidator / ImageSaver / UpdateManager / MancangV1 / MancangV2 / ArchiveBatchUtil。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
         DownloadController.Listener, UpdateManager.Listener {
@@ -112,6 +117,11 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private static final String STATE_MANCANG_NAME = "mancang.pending.archiveName";
     private static final String STATE_MANCANG_KIND = "mancang.pending.kind";
     private static final String SEL_PREFS = "wig_selection";
+    private static final String COLLECT_UI_PREFS = "wig_collect_ui";
+    private static final String COLLECT_UI_SELECTION = "selection";
+    public static final String EXTRA_OPEN_COLLECT = "com.doubao.imagegrab.extra.OPEN_COLLECT";
+    private static final int REQ_NOTIFY_PERM = 1010;
+    private static final int REQ_OVERLAY_PERM = 1011;
 
     private WebView webView;
     private EditText urlInput;
@@ -206,6 +216,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private Button bookmarkToggleBtn;
     private Button browserBookmarksBtn;
     private Button browserHistoryBtn;
+    private Button browserCollectBtn;
+
+    // 悬浮收图面板与收图选择页（v1.10.0）
+    private LinearLayout collectPanel;
+    private TextView collectCountTv;
+    private TextView collectRecentTv;
+    private Button collectToggleBtn;
+    private Button collectOpenBtn;
+    private Button collectClearBtn;
+    private CollectStore collectStore;
+    private boolean pickerCollectMode = false;
+    private boolean awaitingOverlayGrant = false;
 
     // 软件内压缩包面板（v1.5.0；v1.7.0 增加导入漫藏；v1.8.0 顶部三个入口：多选 / 导入漫藏 / 导入相册，默认单选）
     private LinearLayout archivePanel;
@@ -394,6 +416,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             }
         });
         browserNav.addView(browserHistoryBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+
+        browserCollectBtn = mkBtn("悬浮收图");
+        browserCollectBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        browserCollectBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        browserCollectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                showCollectPanel();
+            }
+        });
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, dp(34), 1.15f);
+        colLp.leftMargin = dp(5);
+        browserNav.addView(browserCollectBtn, colLp);
         root.addView(browserNav, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         // ---------- 中间区域：WebView + 下载任务面板 + 图片选择面板 ----------
@@ -499,6 +534,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         buildPickerPanel(container);
         buildBrowserPanels(container);
         buildArchivePanel(container);
+        buildCollectPanel(container);
         buildWidthPanel(container);
 
         root.addView(container, new LinearLayout.LayoutParams(MATCH, 0, 1f));
@@ -590,6 +626,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         updateManager.setListener(this);
 
         browserStore = new BrowserStore(this);
+        collectStore = new CollectStore(this);
 
         if (Build.VERSION.SDK_INT < 29
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -610,6 +647,16 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         }, 1800);
 
         // v1.9.0 起「导入漫藏 / 追加章节」都走显式组件，不需要读取应用列表授权或自动续开。
+        // v1.10.0：从悬浮收图通知/收图面板打开时，直接进入收图夹选择页；并同步悬浮窗期望状态。
+        if (getIntent() != null && getIntent().getBooleanExtra(EXTRA_OPEN_COLLECT, false)) {
+            getIntent().removeExtra(EXTRA_OPEN_COLLECT);
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    openCollectPicker();
+                }
+            });
+        }
     }
 
     private Button scrollBtn;
@@ -895,6 +942,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             groupInfoTv.setVisibility(View.GONE);
         }
         pickerPanel.setVisibility(View.GONE);
+        if (pickerCollectMode) {
+            pickerCollectMode = false;
+            if (thumbs != null) thumbs.setReferer(currentRef);
+        }
         updatePickerProgressStatus();
     }
 
@@ -1200,7 +1251,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         addHeaderBtn(header, closeBtn);
         archivePanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
 
-        TextView hint = mkLabel("「导入漫藏」单话导入 / 插入（可新建漫画）；「追加章节」追加到已有作品末尾（单个或勾选多选批量）；「导入相册」另存 ZIP；点条目可分享或删除。", 0xFF8E8E93, 11);
+        TextView hint = mkLabel("选择压缩包后直接打开漫藏选择目标作品；只追加到已有作品末尾，不会新建漫画。旧版漫藏仅在你明确选择时回退到输入书名；「导入漫藏」仍为 V1 单话导入 / 插入；「导入相册」另存 ZIP；点条目可分享或删除。", 0xFF8E8E93, 11);
         hint.setPadding(dp(12), dp(6), dp(12), dp(6));
         hint.setBackgroundColor(0xFF18181A);
         archivePanel.addView(hint, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -1374,6 +1425,423 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         container.addView(archivePanel, new FrameLayout.LayoutParams(MATCH, MATCH));
     }
 
+    // ==================== 悬浮收图面板（v1.10.0） ====================
+
+    private void buildCollectPanel(FrameLayout container) {
+        collectPanel = new LinearLayout(this);
+        collectPanel.setOrientation(LinearLayout.VERTICAL);
+        collectPanel.setBackgroundColor(0xF2151517);
+        collectPanel.setVisibility(View.GONE);
+        collectPanel.setClickable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("悬浮收图");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.getPaint().setFakeBoldText(true);
+        header.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        Button closeBtn = mkBtn("关闭");
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideCollectPanel();
+            }
+        });
+        addHeaderBtn(header, closeBtn);
+        collectPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(14), dp(16), dp(16));
+
+        collectCountTv = mkLabel("收图夹：0 / " + CollectStore.MAX_ITEMS + " 张", Color.WHITE, 18);
+        collectCountTv.getPaint().setFakeBoldText(true);
+        body.addView(collectCountTv, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        collectRecentTv = mkLabel("最近收集：暂无", 0xFFB0B0B5, 13);
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        rlp.topMargin = dp(4);
+        body.addView(collectRecentTv, rlp);
+
+        TextView hint = mkLabel(
+                "在其他浏览器里长按图片并复制图片地址，点悬浮球即可收进「收图夹」。\n\n"
+                        + "· 只有你点悬浮球（或点下方“从剪贴板收图”）时，才打开可见面板读取一次剪贴板地址；不自动扫描网页、不截屏/录屏、不使用无障碍。\n"
+                        + "· 只接收 http:// 或 https:// 图片地址；单次最多处理 50 条，收图夹最多保存 500 条；同一地址只收一次，不移动原位置。\n"
+                        + "· 校验图片时不伪造 Referer，只使用本应用自己的 Cookie / UA；需要登录或防盗链的图片请用内置浏览器抓取。\n"
+                        + "· 收图夹中的图片可以复用选图页的筛选、首尾连选、按宽度、排序、保存相册与打包 ZIP，默认名称为“图片”。",
+                0xFFAEAEB2, 12);
+        hint.setLineSpacing(0, 1.15f);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        hlp.topMargin = dp(12);
+        body.addView(hint, hlp);
+
+        collectToggleBtn = mkBtn("开启悬浮窗");
+        collectToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        collectToggleBtn.setAllCaps(false);
+        collectToggleBtn.setPadding(dp(10), dp(11), dp(10), dp(11));
+        collectToggleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (FloatingBallService.isServiceAlive() || FloatingBallService.isRunning()) {
+                    stopFloatingWindow();
+                } else {
+                    requestEnableFloating();
+                }
+            }
+        });
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        tlp.topMargin = dp(16);
+        body.addView(collectToggleBtn, tlp);
+
+        Button fromClip = mkBtn("从剪贴板收图");
+        fromClip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        fromClip.setAllCaps(false);
+        fromClip.setPadding(dp(10), dp(11), dp(10), dp(11));
+        fromClip.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    startActivity(new Intent(MainActivity.this, CollectActivity.class));
+                } catch (Throwable t) {
+                    toast("无法打开剪贴板收图面板：" + t.getClass().getSimpleName());
+                }
+            }
+        });
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        flp.topMargin = dp(10);
+        body.addView(fromClip, flp);
+
+        collectOpenBtn = mkBtn("打开收图夹（0）");
+        collectOpenBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        collectOpenBtn.setAllCaps(false);
+        collectOpenBtn.setPadding(dp(10), dp(11), dp(10), dp(11));
+        collectOpenBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openCollectPicker();
+            }
+        });
+        LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        olp.topMargin = dp(10);
+        body.addView(collectOpenBtn, olp);
+
+        collectClearBtn = mkBtn("清空收图夹");
+        collectClearBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        collectClearBtn.setAllCaps(false);
+        collectClearBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        collectClearBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmClearCollect();
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        clp.topMargin = dp(10);
+        body.addView(collectClearBtn, clp);
+
+        sv.addView(body, new ScrollView.LayoutParams(MATCH, WRAP));
+        collectPanel.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+
+        container.addView(collectPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
+
+    private void styleCollectActionButton(Button b, boolean primary) {
+        if (b == null) return;
+        GradientDrawable g = new GradientDrawable();
+        g.setCornerRadius(dp(10));
+        if (primary) {
+            g.setColor(0xFF0A84FF);
+            b.setTextColor(Color.WHITE);
+        } else {
+            g.setColor(0xFF2C2C30);
+            g.setStroke(dp(1), 0xFF5A5A60);
+            b.setTextColor(Color.WHITE);
+        }
+        b.setBackground(g);
+    }
+
+    private void refreshCollectPanelUi() {
+        if (collectPanel == null || collectStore == null) return;
+        int count = collectStore.count();
+        long recent = collectStore.lastCreatedAt();
+        if (collectCountTv != null) collectCountTv.setText("收图夹：" + count + " / " + CollectStore.MAX_ITEMS + " 张");
+        if (collectRecentTv != null) {
+            if (recent > 0) {
+                String ts = new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(new Date(recent));
+                collectRecentTv.setText("最近收集：" + ts);
+            } else {
+                collectRecentTv.setText("最近收集：暂无");
+            }
+        }
+        boolean running = FloatingBallService.isServiceAlive() || FloatingBallService.isRunning();
+        if (collectToggleBtn != null) {
+            collectToggleBtn.setText(running ? "关闭悬浮窗" : "开启悬浮窗");
+            styleCollectActionButton(collectToggleBtn, !running);
+        }
+        if (collectOpenBtn != null) {
+            collectOpenBtn.setText("打开收图夹（" + count + "）");
+            collectOpenBtn.setEnabled(count > 0);
+            collectOpenBtn.setAlpha(count > 0 ? 1f : 0.4f);
+            styleCollectActionButton(collectOpenBtn, count > 0);
+        }
+        if (collectClearBtn != null) {
+            collectClearBtn.setEnabled(count > 0);
+            collectClearBtn.setAlpha(count > 0 ? 1f : 0.4f);
+            styleCollectActionButton(collectClearBtn, false);
+        }
+    }
+
+    private void syncFloatingState() {
+        boolean want = FloatingBallService.isEnabledPref(this);
+        boolean can = Settings.canDrawOverlays(this);
+        if (want && can) {
+            if (!FloatingBallService.isServiceAlive()) {
+                FloatingBallService.start(this);
+                mainHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        refreshCollectPanelUi();
+                    }
+                }, 500);
+            }
+        } else if (want && !can) {
+            FloatingBallService.setEnabledPref(this, false);
+            try {
+                stopService(new Intent(this, FloatingBallService.class));
+            } catch (Throwable ignored) {
+            }
+        } else if (!want && FloatingBallService.isServiceAlive()) {
+            FloatingBallService.stop(this);
+        }
+    }
+
+    private void showCollectPanel() {
+        hideKeyboard();
+        closePicker();
+        dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
+        hideArchivePanel();
+        syncFloatingState();
+        collectPanel.setVisibility(View.VISIBLE);
+        refreshCollectPanelUi();
+    }
+
+    private void hideCollectPanel() {
+        if (collectPanel != null) collectPanel.setVisibility(View.GONE);
+    }
+
+    private void requestEnableFloating() {
+        if (!Settings.canDrawOverlays(this)) {
+            // 还没有权限：先说明用途，再去系统设置授权
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("开启悬浮收图")
+                .setMessage("开启后会在其他浏览器上方显示一个悬浮球，并在通知栏保留“悬浮收图”常驻通知。\n\n"
+                        + "· 只有你点悬浮球时，才会短暂打开可见面板并读取一次剪贴板里的图片地址。\n"
+                        + "· 不会自动扫描其他浏览器页面，不截屏/录屏，不使用无障碍，不读取其他浏览器 Cookie 或登录态，不伪造 Referer。\n"
+                        + "· 悬浮球可拖动并吸附左右边缘；回到本应用时自动隐藏。\n\n"
+                        + "需要授予“显示在其他应用上层”（悬浮窗）权限；Android 13 及以上还会请求通知权限，用于显示常驻通知与“关闭悬浮窗”入口。")
+                .setPositiveButton("继续", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        continueEnableAfterIntro();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void continueEnableAfterIntro() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIFY_PERM);
+            return;
+        }
+        guideOverlayPermission();
+    }
+
+    private void guideOverlayPermission() {
+        if (Settings.canDrawOverlays(this)) {
+            startFloatingNow();
+            return;
+        }
+        awaitingOverlayGrant = true;
+        try {
+            Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()));
+            startActivityForResult(i, REQ_OVERLAY_PERM);
+        } catch (Throwable t) {
+            awaitingOverlayGrant = false;
+            toast("无法打开悬浮窗权限设置：" + t.getClass().getSimpleName());
+            refreshCollectPanelUi();
+        }
+    }
+
+    private void startFloatingNow() {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("未授予悬浮窗权限，悬浮窗未开启");
+            refreshCollectPanelUi();
+            return;
+        }
+        boolean already = FloatingBallService.isServiceAlive() || FloatingBallService.isEnabledPref(this);
+        FloatingBallService.start(this);
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                refreshCollectPanelUi();
+            }
+        }, 500);
+        boolean notifyDenied = Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED;
+        if (!already) {
+            if (notifyDenied) {
+                toast("悬浮窗已开启；通知权限未授予，通知栏入口不可见，但悬浮球仍可用");
+            } else {
+                toast("悬浮窗已开启，切到其他浏览器后点悬浮球收图");
+            }
+        }
+        refreshCollectPanelUi();
+    }
+
+    private void stopFloatingWindow() {
+        FloatingBallService.stop(this);
+        mainHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                refreshCollectPanelUi();
+            }
+        }, 300);
+        toast("悬浮窗已关闭");
+        refreshCollectPanelUi();
+    }
+
+    private void confirmClearCollect() {
+        if (collectStore == null) return;
+        final int n = collectStore.count();
+        if (n <= 0) {
+            toast("收图夹已经是空的");
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("清空收图夹？")
+                .setMessage("将删除收图夹里的 " + n + " 条收集记录和私有缩略图缓存；已保存到相册、已打包的 ZIP 或已发起的下载任务都不受影响。")
+                .setPositiveButton("清空", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        if (collectStore != null) collectStore.clear();
+                        try {
+                            getSharedPreferences(COLLECT_UI_PREFS, MODE_PRIVATE).edit().remove(COLLECT_UI_SELECTION).apply();
+                        } catch (Throwable ignored) {
+                        }
+                        if (thumbs != null) thumbs.clearCache();
+                        CollectStore.notifyChanged(MainActivity.this);
+                        refreshCollectPanelUi();
+                        toast("收图夹已清空");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private String loadCollectSelectionState(List<CollectStore.Entry> entries) {
+        JSONObject out = new JSONObject();
+        try {
+            String savedStr = getSharedPreferences(COLLECT_UI_PREFS, MODE_PRIVATE).getString(COLLECT_UI_SELECTION, "");
+            JSONObject saved = null;
+            if (savedStr != null && !savedStr.isEmpty()) {
+                try {
+                    saved = new JSONObject(savedStr);
+                } catch (Throwable ignored) {
+                }
+            }
+            int mode = saved == null ? 0 : saved.optInt("mode", 0);
+            if (mode < SelectionManager.MODE_WEB || mode > SelectionManager.MODE_CUSTOM) mode = SelectionManager.MODE_WEB;
+            out.put("mode", mode);
+            if (saved != null) {
+                JSONArray ord = saved.optJSONArray("ord");
+                if (ord != null) out.put("ord", ord);
+            }
+            JSONArray sel = new JSONArray();
+            for (CollectStore.Entry e : entries) {
+                if (e.selected) sel.put(e.url);
+            }
+            out.put("sel", sel);
+            return out.toString();
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
+    private void persistCollectSelection() {
+        if (collectStore == null) return;
+        try {
+            java.util.Map<String, Boolean> map = new java.util.HashMap<>();
+            for (ImageItem it : selection.all()) {
+                if (it != null && it.url != null) map.put(it.url, it.selected);
+            }
+            collectStore.updateSelected(map);
+            String data = selection.serialize();
+            if (data.isEmpty()) {
+                getSharedPreferences(COLLECT_UI_PREFS, MODE_PRIVATE).edit().remove(COLLECT_UI_SELECTION).apply();
+            } else {
+                getSharedPreferences(COLLECT_UI_PREFS, MODE_PRIVATE).edit().putString(COLLECT_UI_SELECTION, data).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void openCollectPicker() {
+        if (collectStore == null) return;
+        List<CollectStore.Entry> entries = collectStore.list();
+        if (entries.isEmpty()) {
+            toast("收图夹还是空的：先在悬浮收图面板点“从剪贴板收图”，或开启悬浮窗跨浏览器收图");
+            if (collectPanel != null && collectPanel.getVisibility() == View.VISIBLE) refreshCollectPanelUi();
+            return;
+        }
+        if (!pickerCollectMode) saveSelectionState();
+        List<ImageItem> items = new ArrayList<>();
+        for (int i = 0; i < entries.size(); i++) {
+            CollectStore.Entry e = entries.get(i);
+            ImageItem it = new ImageItem(e.url, 0, 0, i);
+            items.add(it);
+        }
+        String saved = loadCollectSelectionState(entries);
+        selection.load(items, saved);
+        pickerCollectMode = true;
+        resetPickerTransientState();
+        if (widthController != null) widthController.reset(selection.all());
+        dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
+        hideArchivePanel();
+        hideCollectPanel();
+        if (thumbs != null) thumbs.setReferer("");
+        refreshView();
+        pickerPanel.setVisibility(View.VISIBLE);
+        grid.setSelection(0);
+        updatePickerProgressStatus();
+    }
+
+    private String activeSelectionRef() {
+        return pickerCollectMode ? "" : currentRef;
+    }
+
+    private String activeSelectionTitle() {
+        return pickerCollectMode ? "图片" : pageTitle;
+    }
+
+    private String activeOrderLabel() {
+        if (pickerCollectMode && selection.getMode() == SelectionManager.MODE_WEB) return "收集顺序";
+        return selection.modeLabel();
+    }
+
     private void hideArchivePanel() {
         exitArchiveSelectionMode();
         archiveMultiEnabled = false;
@@ -1388,6 +1856,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         dlPanel.setVisibility(View.GONE);
         hideBrowserPanels();
+        hideCollectPanel();
         archiveMultiEnabled = false;
         archiveListBusy = false;
         archiveReloadPending = false;
@@ -1617,7 +2086,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             return;
         }
         if (action == ARCHIVE_ACTION_MANCANG_V2) {
-            showMancangAppendBookDialog(files);
+            handleMancangAppendRequest(files);
             return;
         }
         if (!multi) {
@@ -1627,10 +2096,72 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         startArchiveTreePicker(files);
     }
 
-    // ==================== 漫藏 V2 批量追加章节（v1.9.0） ====================
+    // ==================== 漫藏 V2 批量追加章节（v1.9.0；v1.10.0 总选书模式） ====================
 
-    /** 追加前输入目标已有作品书名（BOOK_TITLE 必填，仅搜索已有作品，不会新建）。 */
-    private void showMancangAppendBookDialog(final List<File> files) {
+    /**
+     * 追加章节入口：优先检测漫藏 3.6.0+ 的 SELECT_BOOK 总选书模式（正式版/调试版分别探测版本与 V2 入口）。
+     * - 支持时不再弹书名，直接拉起漫藏选书页；
+     * - 只有旧版时提示升级，仅在用户明确选择“仍用旧版方式”后才进入输入书名兼容流程；
+     * - 未安装/版本过旧明确提示；启动失败不自动重试发送。
+     */
+    private void handleMancangAppendRequest(final List<File> files) {
+        if (isFinishing() || files == null || files.isEmpty()) return;
+        final MancangV2.TargetProbe probe = MancangV2.probe(this);
+        if (probe.hasSelectBookTarget()) {
+            final String targetPkg = probe.selectBookTargetPackage();
+            if (MancangV2.DEBUG_PACKAGE.equals(targetPkg)) {
+                new AlertDialog.Builder(this)
+                        .setTitle("将使用调试版漫藏")
+                        .setMessage("未检测到支持总选书模式的正式版漫藏，仅调试版可用（" + probe.debug.label() + "）。\n\n"
+                                + "接下来会打开调试版漫藏，由你在其中选择要追加的已有作品；只追加到所选作品末尾，不会新建漫画。")
+                        .setPositiveButton("继续", new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                sendArchiveAppendToMancang(files, null, targetPkg, true);
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            } else {
+                sendArchiveAppendToMancang(files, null, targetPkg, true);
+            }
+            return;
+        }
+        final String legacyPkg = probe.legacyTargetPackage();
+        if (legacyPkg != null) {
+            StringBuilder msg = new StringBuilder();
+            msg.append("当前漫藏版本：\n· 正式版：").append(probe.production.label())
+                    .append("\n· 调试版：").append(probe.debug.label()).append("\n\n")
+                    .append("总选书模式（不用输入书名，直接在漫藏内选已有作品）需要漫藏 3.6.0 / versionCode ")
+                    .append(MancangV2.MIN_SELECT_BOOK_VERSION).append(" 或更新版本。\n\n")
+                    .append("请升级漫藏后重试；也可以明确选择旧版方式：输入书名后仍通过 V2 接口追加到已有作品末尾，不会新建漫画。");
+            if (probe.usingDebugForLegacy() && !MancangV2.DEBUG_PACKAGE.equals(legacyPkg)) {
+                msg.append("\n\n将使用调试版漫藏进行旧版追加。");
+            } else if (MancangV2.DEBUG_PACKAGE.equals(legacyPkg)) {
+                msg.append("\n\n未找到正式版 V2 入口，将使用调试版漫藏进行旧版追加。");
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("漫藏不支持自动选书")
+                    .setMessage(msg.toString())
+                    .setPositiveButton("仍用旧版方式（输入书名）", new DialogInterface.OnClickListener() {
+                        @Override
+                        public void onClick(DialogInterface dialog, int which) {
+                            showMancangAppendBookDialog(files, legacyPkg);
+                        }
+                    })
+                    .setNegativeButton("取消", null)
+                    .show();
+            return;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("未找到可用的漫藏追加入口")
+                .setMessage("未安装漫藏，或已安装版本过旧。\n\n总选书模式需要漫藏 3.6.0 或更新版本；旧版批量追加最低要求 3.2.0，且必须存在可用的 V2 入口。\n请先安装或升级漫藏后再试。")
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    /** 旧版兼容路径：追加前输入目标已有作品书名（BOOK_TITLE 必填，仅搜索已有作品，不会新建）；只在用户明确选择后进入。 */
+    private void showMancangAppendBookDialog(final List<File> files, final String legacyPackage) {
         if (isFinishing() || files == null || files.isEmpty()) return;
         final int n = files.size();
         final EditText input = new EditText(this);
@@ -1642,11 +2173,11 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         input.setInputType(InputType.TYPE_CLASS_TEXT);
         input.setPadding(dp(20), dp(12), dp(20), dp(12));
 
-        String msg = "将把选中的 " + n + " 个压缩包追加到漫藏中一本已有作品的末尾。\n"
+        String msg = "旧版方式（不自动选书）：将把选中的 " + n + " 个压缩包追加到漫藏中一本已有作品的末尾。\n"
                 + "请输入目标漫画书名（与漫藏书库里的书名一致；找不到完全同名时会进入漫藏选书页，不会新建作品）。\n"
                 + "在漫藏预览页确认并点「开始导入」后才会写入书库。";
         final AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle("追加 " + n + " 章到已有作品")
+                .setTitle("追加 " + n + " 章到已有作品（旧版方式）")
                 .setMessage(msg)
                 .setView(input)
                 .setPositiveButton("打开漫藏追加", null)
@@ -1669,7 +2200,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                         }
                         hideKeyboard();
                         dialog.dismiss();
-                        sendArchiveAppendToMancang(files, book);
+                        sendArchiveAppendToMancang(files, book, legacyPackage, false);
                     }
                 });
             }
@@ -1678,10 +2209,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     /**
-     * 调用漫藏 V2 批量追加接口 APPEND_CHAPTERS_V2（显式组件 + ClipData + BOOK_TITLE + CHAPTER_TITLES + 临时读授权）。
-     * 支持 1 个（单章）到 200 个（批量）软件内 ZIP；Intent.data / Intent.type 必须为空。
+     * 调用漫藏 V2 批量追加接口 APPEND_CHAPTERS_V2（显式组件 + ClipData + CHAPTER_TITLES + 临时读授权）。
+     * - selectBookMode=true：只发 SELECT_BOOK=true，不带 BOOK_TITLE，由用户在漫藏内选已有作品；
+     * - selectBookMode=false：旧版兼容，发 BOOK_TITLE 搜索词。
+     * 支持 1 个（单章）到 200 个（批量）软件内 ZIP；Intent.data / Intent.type 必须为空；启动失败不自动重试发送。
      */
-    private void sendArchiveAppendToMancang(List<File> files, String bookTitle) {
+    private void sendArchiveAppendToMancang(List<File> files, String bookTitle, String targetPackage, boolean selectBookMode) {
         if (pendingMancangRequestId != null) {
             toast("正在等待漫藏返回上一次导入结果");
             return;
@@ -1701,23 +2234,19 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         String requestId = UUID.randomUUID().toString();
         String summaryName = files.size() == 1 ? files.get(0).getName() : "共 " + files.size() + " 个压缩包";
         try {
-            Intent request = MancangV2.request(MancangV2.PACKAGE, bookTitle, uris, titles, requestId);
+            Intent request = MancangV2.request(targetPackage, selectBookMode ? null : bookTitle, uris, titles, requestId, selectBookMode);
             pendingMancangRequestId = requestId;
             pendingMancangKind = MANCANG_KIND_V2;
             pendingMancangArchiveName = summaryName;
-            try {
-                startActivityForResult(request, REQ_MANCANG_APPEND);
-            } catch (ActivityNotFoundException productionMissing) {
-                // 仅安装漫藏调试版时按文档切换到 com.mancang.shelf.debug（其余组件名、Action、字段不变）。
-                Intent debugRequest = MancangV2.request(MancangV2.DEBUG_PACKAGE, bookTitle, uris, titles, requestId);
-                startActivityForResult(debugRequest, REQ_MANCANG_APPEND);
-            }
+            startActivityForResult(request, REQ_MANCANG_APPEND);
         } catch (ActivityNotFoundException e) {
             clearPendingMancang();
-            toast("未找到漫藏批量追加入口，请将漫藏升级到 3.2.0 或更新版本");
+            toast(selectBookMode
+                    ? "无法打开漫藏总选书入口，请确认已安装并升级到 3.6.0 或更新版本"
+                    : "未找到漫藏批量追加入口，请将漫藏升级到 3.2.0 或更新版本");
         } catch (SecurityException e) {
             clearPendingMancang();
-            toast("无法授权漫藏读取压缩包，请重试");
+            toast("无法授权漫藏读取压缩包或打开入口，请重试");
         } catch (IllegalArgumentException e) {
             clearPendingMancang();
             toast(e.getMessage() == null ? "无法追加：参数无效" : "无法追加：" + e.getMessage());
@@ -2434,6 +2963,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         dlPanel.setVisibility(View.GONE);
         hideArchivePanel();
+        hideCollectPanel();
         boolean wasVisible = bookmarksPanel != null && bookmarksPanel.getVisibility() == View.VISIBLE;
         hideBrowserPanels();
         reloadBookmarks();
@@ -2448,6 +2978,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         dlPanel.setVisibility(View.GONE);
         hideArchivePanel();
+        hideCollectPanel();
         boolean wasVisible = historyPanel != null && historyPanel.getVisibility() == View.VISIBLE;
         hideBrowserPanels();
         reloadHistory();
@@ -2843,6 +3374,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         hideBrowserPanels();
         hideArchivePanel();
+        hideCollectPanel();
         stopScroll();
         webView.loadUrl(u);
     }
@@ -2875,6 +3407,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             currentTitle = t.trim();
         }
         String saved = loadSelectionState(ref != null && !ref.isEmpty() ? ref : currentRef);
+        pickerCollectMode = false;
+        if (thumbs != null) thumbs.setReferer(currentRef);
         int restored = selection.load(items, saved);
         if (selection.size() == 0) {
             if (widthController != null) widthController.reset(null);
@@ -2886,6 +3420,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         dlPanel.setVisibility(View.GONE);
         hideBrowserPanels();
         hideArchivePanel();
+        hideCollectPanel();
         refreshView();
         pickerPanel.setVisibility(View.VISIBLE);
         grid.setSelection(0);
@@ -2903,7 +3438,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         int total = selection.size();
         countTv.setText("共 " + total + " 张");
         selectedTv.setText("已选择 " + sel + " 张");
-        sortBtn.setText(selection.modeLabel() + " ▼");
+        sortBtn.setText(activeOrderLabel() + " ▼");
         selectAllBtn.setText(sel == total && total > 0 ? "取消全选" : "全选");
         filterBtn.setText(selection.isShowSelectedOnly() ? "仅看已选 ▼" : "筛选 ▼");
         boolean hasTotal = total > 0;
@@ -3369,6 +3904,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     private void saveSelectionState() {
+        if (pickerCollectMode) {
+            persistCollectSelection();
+            return;
+        }
         String key = selKey(currentRef);
         if (key == null) return;
         try {
@@ -3386,7 +3925,8 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         PopupMenu pm = new PopupMenu(this, sortBtn);
         Menu m = pm.getMenu();
         int mode = selection.getMode();
-        m.add(0, 1, 0, (mode == SelectionManager.MODE_WEB ? "● " : "") + "网页顺序");
+        String webLabel = pickerCollectMode ? "收集顺序" : "网页顺序";
+        m.add(0, 1, 0, (mode == SelectionManager.MODE_WEB ? "● " : "") + webLabel);
         m.add(0, 2, 1, (mode == SelectionManager.MODE_CLICK ? "● " : "") + "点选顺序（按点击先后编号）");
         m.add(0, 3, 2, (mode == SelectionManager.MODE_CUSTOM ? "● " : "") + "自定义顺序");
         m.add(0, 4, 3, "整体倒序");
@@ -3404,7 +3944,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     selection.setMode(id - 1);
                     refreshView();
                     saveSelectionState();
-                    toast("排序方式：" + selection.modeLabel());
+                    toast("排序方式：" + activeOrderLabel());
                     return true;
                 }
                 if (id == 4) {
@@ -3444,7 +3984,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     selection.resetOriginal();
                     refreshView();
                     saveSelectionState();
-                    toast("已恢复网页原始顺序");
+                    toast(pickerCollectMode ? "已恢复收集顺序" : "已恢复网页原始顺序");
                     return true;
                 }
                 return false;
@@ -3937,7 +4477,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             public void onClick(View v) {
                 selection.resetOriginal();
                 reload.run();
-                toast("已恢复网页原始顺序");
+                toast(pickerCollectMode ? "已恢复收集顺序" : "已恢复网页原始顺序");
             }
         });
         dlg.setOnDismissListener(new DialogInterface.OnDismissListener() {
@@ -4270,8 +4810,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         final List<ImageItem> itemsCopy = new ArrayList<>(ordered);
         String defBase = presetBase;
         if (defBase == null || defBase.trim().isEmpty()) {
-            defBase = FileNameGenerator.sanitizeBase(pageTitle);
-            if (defBase.isEmpty()) defBase = "图片";
+            if (pickerCollectMode) {
+                defBase = "图片";
+            } else {
+                defBase = FileNameGenerator.sanitizeBase(pageTitle);
+                if (defBase.isEmpty()) defBase = "图片";
+            }
         }
         int defStart = presetStart > 0 ? presetStart : 1;
 
@@ -4293,7 +4837,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         box.addView(nameEt, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         TextView info = mkLabel("图片数量    " + itemsCopy.size() + " 张\n"
-                + "图片顺序    " + selection.modeLabel() + "\n"
+                + "图片顺序    " + activeOrderLabel() + "\n"
                 + "图片质量    原图（不缩放、不重新编码）", 0xFFB0B0B5, 13);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(MATCH, WRAP);
         ilp.topMargin = dp(8);
@@ -4456,16 +5000,18 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                         if (zip) {
                             dlg.dismiss();
                             if (localRb.isChecked()) {
+                                String selRef = activeSelectionRef();
+                                String selTitle = activeSelectionTitle();
                                 openDownloadPanelForSubmit();
                                 controller.submitZip(itemsCopy, base, start,
-                                        ZipExportController.LOCAL_NEW, currentRef, pageTitle);
+                                        ZipExportController.LOCAL_NEW, selRef, selTitle);
                                 toast("已开始打包 ZIP 并保存到软件内（" + itemsCopy.size() + " 张）");
                             } else {
                                 pendingZipItems = itemsCopy;
                                 pendingZipBase = base;
                                 pendingZipStart = start;
-                                pendingZipRef = currentRef;
-                                pendingZipTitle = pageTitle;
+                                pendingZipRef = activeSelectionRef();
+                                pendingZipTitle = activeSelectionTitle();
                                 launchZipPicker(base);
                             }
                         } else {
@@ -4585,8 +5131,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             toast("正在创建任务，请稍候…");
             return;
         }
+        String selRef = activeSelectionRef();
+        String selTitle = activeSelectionTitle();
         openDownloadPanelForSubmit();
-        controller.submitAlbum(items, base, start, currentRef, pageTitle);
+        controller.submitAlbum(items, base, start, selRef, selTitle);
         toast("已加入保存队列：" + base + "_001 起，共 " + items.size() + " 张");
     }
 
@@ -4618,6 +5166,17 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_OVERLAY_PERM) {
+            awaitingOverlayGrant = false;
+            if (Settings.canDrawOverlays(this)) {
+                if (!FloatingBallService.isEnabledPref(this)) startFloatingNow();
+                else refreshCollectPanelUi();
+            } else {
+                toast("未授予悬浮窗权限，悬浮窗未开启");
+                refreshCollectPanelUi();
+            }
+            return;
+        }
         if (requestCode == REQ_MANCANG_IMPORT) {
             handleMancangImportResult(resultCode, data);
             return;
@@ -4670,6 +5229,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         closePicker();
         hideBrowserPanels();
         hideArchivePanel();
+        hideCollectPanel();
         dlPanel.setVisibility(View.VISIBLE);
         resetZipDialogState();
         controller.refresh();
@@ -5351,6 +5911,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                 toast("未授予存储权限，图片无法保存到相册；请授权后点“仅重试失败项”");
             }
         }
+        if (requestCode == REQ_NOTIFY_PERM) {
+            // 通知权限无论是否授予，都继续申请悬浮窗；未授予通知时 startFloatingNow 会明确说明通知栏入口不可见
+            guideOverlayPermission();
+        }
     }
 
     // ==================== 生命周期 ====================
@@ -5383,6 +5947,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             updateBookmarkUi();
             return;
         }
+        if (collectPanel != null && collectPanel.getVisibility() == View.VISIBLE) {
+            hideCollectPanel();
+            return;
+        }
         if (archivePanel != null && archivePanel.getVisibility() == View.VISIBLE) {
             if (archiveSelecting) {
                 exitArchiveSelectionMode();
@@ -5399,11 +5967,47 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     }
 
     @Override
+    protected void onStart() {
+        super.onStart();
+        FloatingBallService.activityStarted(this);
+    }
+
+    @Override
+    protected void onStop() {
+        FloatingBallService.activityStopped(this);
+        super.onStop();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra(EXTRA_OPEN_COLLECT, false)) {
+            intent.removeExtra(EXTRA_OPEN_COLLECT);
+            mainHandler.post(new Runnable() {
+                @Override
+                public void run() {
+                    openCollectPicker();
+                }
+            });
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         if (webView != null) webView.onResume();
         if (updateManager != null) updateManager.resumePendingInstall();
         if (controller != null) controller.attach();
+        if (awaitingOverlayGrant) {
+            if (Settings.canDrawOverlays(this)) {
+                awaitingOverlayGrant = false;
+                startFloatingNow();
+            }
+        } else {
+            syncFloatingState();
+        }
+        if (collectPanel != null && collectPanel.getVisibility() == View.VISIBLE) refreshCollectPanelUi();
     }
 
     @Override
@@ -5427,6 +6031,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         if (thumbs != null) thumbs.shutdown();
         if (controller != null) controller.shutdown();
         if (browserStore != null) browserStore.close();
+        if (collectStore != null) {
+            collectStore.close();
+            collectStore = null;
+        }
         if (webView != null) {
             webView.destroy();
         }

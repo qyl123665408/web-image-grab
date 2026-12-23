@@ -1,14 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.doubao.imagegrab"
-    android:versionCode="14"
-    android:versionName="1.9.0">
+    android:versionCode="15"
+    android:versionName="1.10.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v1.10.0 悬浮收图：悬浮窗 + 前台服务（Android 14 specialUse）+ Android 13 通知权限 -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Android 11+ 包可见性：用于解析漫藏正式版 / 调试版的显式导入组件（V1 ExternalImportActivity、V2 ExternalBatchAppendActivity） -->
     <queries>
@@ -27,12 +32,30 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 可见的悬浮收图面板：只在前台读取一次剪贴板，不导出给其它应用 -->
+        <activity
+            android:name=".CollectActivity"
+            android:exported="false"
+            android:taskAffinity="com.doubao.imagegrab.collect"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
+
+        <!-- 跨浏览器悬浮球前台服务：Android 14+ 声明 specialUse 类型 -->
+        <service
+            android:name=".FloatingBallService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="用户主动点击悬浮球后短暂打开可见面板，读取剪贴板中的图片地址并收入本地收图夹" />
+        </service>
 
         <provider
             android:name=".ApkProvider"
