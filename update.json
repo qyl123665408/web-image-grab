@@ -1,14 +1,14 @@
 {
-  "versionCode": 19,
-  "versionName": "1.12.0",
+  "versionCode": 20,
+  "versionName": "1.12.1",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.1.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.0.apk",
-  "apkSha256": "fab6b513e61229b820a5a23bd535bfeb35829fc6772c174b3a3dc7bc72405c64",
-  "notes": "v1.12.0 提前适配常见的退出登录 / 切换账号路径，避免「退出登录藏在设置里」时切换失败：\n1. 「我的」页找不到退出登录/切换账号时，会先滚到底一次，再依次尝试：切换账号 / 更换账号 / 登录其他账号 / 添加账号 → 账号与安全 / 账号管理 / 安全中心 → 系统设置 / 设置；最多 4 层，已点过的类别不重复点\n2. 兼容常见确认方式：DOM 确认弹窗、原生 JS confirm（退出当前账号 / 更换账号 / 切换账号）；只在用户点击切换后自动确认\n3. 我的页、设置页只点安全白名单文字，绝不点击注销账号、删除账号、解绑手机、修改密码、退出应用等危险入口；多个入口分不清时停下提示\n4. 默认短信/验证码登录时支持更多「密码登录 / 使用密码登录 / 用户名登录 / 账号登录」切换标签；顶部没有登录入口时兼容页面中部登录入口\n5. 账号框、登录按钮继续沿用 v1.11.2 的自定义占位、隐藏双表单、页头登录按钮修复；不改数据库与权限，直接覆盖安装即可"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
+  "apkSha256": "a0e30b5b3a2fcad92145cf11c5d283460ee6ce5eb6e326f3d772150b8193b875",
+  "notes": "v1.12.1 修复登录助手在真实站点上的三类识别失败：\n1. 「我的」页明明有系统设置 / 退出登录却报找不到：页面常是点击后异步渲染，空结果不再立即失败，最多等待重试 16 次（约 10 秒）并持续提示「正在等待页面加载退出登录 / 切换账号入口…」；同时弹层判定不再把 class 里带 dialog/alert/sheet 字样的整页容器误当弹层过滤掉页面入口\n2. 停在「系统设置」等二级页启动切换时直接报没有登录入口：现在初始检查无结果时会自动返回同站上一页（最多 2 次）再继续查找\n3. 登录页账号、密码框已识别但报「没有唯一确定登录按钮」：登录按钮优先当前屏幕内候选，过滤被 overflow 裁剪、排在屏幕外或被其他层遮挡的隐藏登录表单按钮；扩展「登入 / 确认登录 / 登录帐号」等按钮文字；失败提示区分「没找到登录按钮」与「匹配到多个登录按钮」\n4. 文字归一化去除零宽字符；退出确认弹层出现时优先点击确认而不是点到弹层后面的设置项；沿用 v1.12.0 的安全白名单与危险入口保护\n直接覆盖安装即可，不改数据库与权限"
 }

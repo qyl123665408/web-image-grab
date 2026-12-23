@@ -1,5 +1,5 @@
 /*
- * 网页抓图 v1.12.0 登录助手页面脚本（通用「我的」页文字识别适配器）
+ * 网页抓图 v1.12.1 登录助手页面脚本（通用「我的」页文字识别适配器）
  * 设计原则：
  * - 只读取当前顶层页面的可见 DOM 文字与结构，不访问 iframe / shadow DOM / Cookie / localStorage
  * - 不包含任何站点密码或固定密钥；密码只在 fill_form 调用参数里短暂出现，绝不写入属性/存储/返回值/日志
@@ -11,7 +11,7 @@
  * - 每一步只返回非敏感结果对象，由原生按一次性随机键 window[key] 读取
  */
 (function () {
-    if (window.__wigLH && window.__wigLH.version >= 3) return 'ok';
+    if (window.__wigLH && window.__wigLH.version >= 5) return 'ok';
 
     var S = {
         ME_TEXTS: ['我', '我的'],
@@ -26,18 +26,39 @@
         // 设置父级入口
         SETTINGS_TEXTS: ['系统设置', '设置', '通用设置', '个人设置', '我的设置'],
         LOGIN_ENTRY_TEXTS: ['登录', '立即登录', '请登录', '点击登录', '去登录', '未登录', '登录/注册', '登录 / 注册', '登录｜注册', '登录 | 注册', '登录或注册', '登录/注册账号', '马上登录', '现在登录'],
-        PASSWORD_TAB_TEXTS: ['密码登录', '密码登陆', '账号登录', '账号登陆', '账号密码登录', '密码/账号登录', '密码 / 账号登录', '使用密码登录', '用密码登录', '用户名登录'],
-        LOGIN_BUTTON_TEXTS: ['登录', '立即登录', '登 录']
+        PASSWORD_TAB_TEXTS: ['密码登录', '密码登陆', '账号登录', '账号登陆', '帐号登录', '帐号登陆', '账号密码登录', '密码/账号登录', '密码 / 账号登录', '使用密码登录', '用密码登录', '用户名登录'],
+        LOGIN_BUTTON_TEXTS: ['登录', '立即登录', '登 录', '登入', '登录账号', '登录帐号', '确认登录', '安全登录']
     };
 
     function norm(s) {
-        return (s == null ? '' : String(s)).replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+        return (s == null ? '' : String(s)).replace(/[\u200b-\u200d\u2060\ufeff]/g, '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
     }
 
     function textOf(el) {
         if (!el) return '';
         if (el.tagName === 'INPUT') return norm(el.value || el.getAttribute('aria-label') || el.placeholder || '');
         return norm(el.textContent || '');
+    }
+
+    function isClippedOut(el) {
+        try {
+            var r = el.getBoundingClientRect();
+            var p = el.parentElement, n = 0;
+            while (p && p !== document.body && p !== document.documentElement && n < 30) {
+                var cs = window.getComputedStyle(p);
+                var ox = cs ? cs.overflowX : '', oy = cs ? cs.overflowY : '';
+                var cx = /hidden|clip/.test(ox), cy = /hidden|clip/.test(oy);
+                if (cx || cy) {
+                    var pr = p.getBoundingClientRect();
+                    if (cx && (r.right <= pr.left + 1 || r.left >= pr.right - 1)) return true;
+                    if (cy && (r.bottom <= pr.top + 1 || r.top >= pr.bottom - 1)) return true;
+                }
+                p = p.parentElement;
+                n++;
+            }
+        } catch (e) {
+        }
+        return false;
     }
 
     function isVisible(el) {
@@ -56,7 +77,9 @@
                 p = p.parentElement; n++;
             }
             var r = el.getBoundingClientRect();
-            return r.width >= 2 && r.height >= 2;
+            if (r.width < 2 || r.height < 2) return false;
+            if (isClippedOut(el)) return false;
+            return true;
         } catch (e) {
             return false;
         }
@@ -145,6 +168,36 @@
         return r.top >= -6 && r.top <= vLimit;
     }
 
+    // 判断一个节点是否是真正的弹层：role/aria-modal 直接算；仅 class/id 命中时还必须是 fixed/absolute 定位
+    // 或不占满整屏的浮层，避免把 class 里带 dialog/alert/sheet 字样的整页容器误当成弹层，导致页面上的
+    // 「退出登录」「系统设置」被整体过滤掉
+    function isOverlayNode(node) {
+        if (!node || node.nodeType !== 1) return false;
+        var role = (node.getAttribute('role') || '').toLowerCase();
+        if (role === 'dialog' || role === 'alertdialog' || node.getAttribute('aria-modal') === 'true') return true;
+        var cls = ((node.className && typeof node.className === 'string' ? node.className : '') + ' ' + (node.id || '')).toLowerCase();
+        if (!/modal|dialog|popup|sheet|confirm|alert|overlay/.test(cls)) return false;
+        try {
+            var cs = window.getComputedStyle(node);
+            if (cs && (cs.position === 'fixed' || cs.position === 'absolute')) return true;
+            var r = node.getBoundingClientRect();
+            var v = viewportInfo();
+            if (r.width > 0 && r.height > 0 && r.height < v.vh * 0.92) return true;
+        } catch (e) {
+        }
+        return false;
+    }
+
+    function overlayAncestor(el) {
+        var p = el ? el.parentElement : null, n = 0;
+        while (p && p !== document.body && p !== document.documentElement && n < 30) {
+            if (isOverlayNode(p)) return p;
+            p = p.parentElement;
+            n++;
+        }
+        return null;
+    }
+
     function findLogout() {
         var raw = findExact(S.LOGOUT_TEXTS);
         var list = [];
@@ -152,8 +205,7 @@
             // 退出确认弹层里的“退出登录”按钮不算个人中心页的已登录标记
             var el = raw[i];
             if (!inHorizontalViewport(el)) continue;
-            var dlg = el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],[class*="modal" i],[class*="dialog" i],[class*="popup" i],[class*="sheet" i],[class*="confirm" i],[class*="alert" i],[class*="overlay" i]');
-            if (dlg) continue;
+            if (overlayAncestor(el)) continue;
             list.push(el);
         }
         // 只保留可见且可用的（findExact 已筛选）
@@ -162,16 +214,12 @@
         return { status: 'ambiguous', el: null };
     }
 
-    function inOverlay(el) {
-        return !!el.closest('[role="dialog"],[role="alertdialog"],[aria-modal="true"],[class*="modal" i],[class*="dialog" i],[class*="popup" i],[class*="sheet" i],[class*="confirm" i],[class*="alert" i],[class*="overlay" i]');
-    }
-
     function findNavByTexts(texts) {
         var raw = findExact(texts);
         var list = [];
         for (var i = 0; i < raw.length; i++) {
             var el = raw[i];
-            if (inOverlay(el)) continue;
+            if (overlayAncestor(el)) continue;
             if (!inHorizontalViewport(el)) continue;
             list.push(el);
         }
@@ -427,25 +475,46 @@
         return { status: 'one', el: scored[0].el };
     }
 
+    function isTopmostAtCenter(el) {
+        try {
+            var r = el.getBoundingClientRect();
+            var v = viewportInfo();
+            var x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
+            if (x < 1 || y < 1 || x > v.vw - 1 || y > v.vh - 1) return false;
+            var hit = document.elementFromPoint(x, y);
+            if (!hit) return true;
+            return hit === el || el.contains(hit) || hit.contains(el);
+        } catch (e) {
+            return true;
+        }
+    }
+
     function findLoginButton(pwd, account) {
         var all = document.querySelectorAll('button,input[type="submit"],input[type="button"],[role="button"],a,div,span');
-        var nodes = [];
+        var usable = [], inVp = [];
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
             var tag = el.tagName;
             var t = (tag === 'INPUT') ? norm(el.value || '') : textOf(el);
             var isSubmit = tag === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'submit';
-            if (S.LOGIN_BUTTON_TEXTS.indexOf(t) < 0 && !(isSubmit && /登录|login/i.test(t))) continue;
+            if (S.LOGIN_BUTTON_TEXTS.indexOf(t) < 0 && !(isSubmit && /登录|登陆|login/i.test(t))) continue;
             if (!isUsable(el)) continue;
             var r = el.getBoundingClientRect();
             if (r.width < 24 || r.height < 16) continue;
             if (!inHorizontalViewport(el)) continue;
             // 排除“密码登录/账号登录”切换标签
-            if (/密码登录|账号登录|验证码登录|短信登录/.test(t)) continue;
-            nodes.push(el);
+            if (/密码登录|账号登录|帐号登录|验证码登录|短信登录/.test(t)) continue;
+            // 中心点被其他层完全遮挡的按钮不是当前可见的提交按钮（如叠在下面的另一套登录表单）
+            if (!isTopmostAtCenter(el)) continue;
+            usable.push(el);
+            if (inViewport(el)) inVp.push(el);
         }
-        nodes = dedupeDeepest(nodes);
-        if (nodes.length === 0) return { status: 'none', el: null };
+        usable = dedupeDeepest(usable);
+        inVp = dedupeDeepest(inVp);
+        // 登录表单在当前屏幕内，优先使用视口内的登录按钮；这样另一套未显示的登录方式
+        // （被 overflow 裁剪 / 纵向排在屏幕外）里的「登录」按钮不会造成多候选误判
+        var nodes = inVp.length > 0 ? inVp : usable;
+        if (nodes.length === 0) return { status: 'none', el: null, count: 0 };
         var scored = [];
         for (var j = 0; j < nodes.length; j++) {
             var b = nodes[j];
@@ -478,11 +547,11 @@
             scored.push({ el: b, score: score });
         }
         scored.sort(function (a, b) { return b.score - a.score; });
-        if (scored[0].score < 30) return { status: 'none', el: null };
+        if (scored[0].score < 30) return { status: 'none', el: null, count: scored.length };
         if (scored.length >= 2 && scored[0].score - scored[1].score < 8) {
-            return { status: 'ambiguous', el: null };
+            return { status: 'ambiguous', el: null, count: scored.length };
         }
-        return { status: 'one', el: scored[0].el };
+        return { status: 'one', el: scored[0].el, count: scored.length };
     }
 
     function findPasswordTab() {
@@ -604,6 +673,7 @@
             var isDialog = role === 'dialog' || role === 'alertdialog' || el.getAttribute('aria-modal') === 'true' || /modal|dialog|popup|sheet|confirm|alert|overlay/.test(cls);
             if (!isDialog) continue;
             if (!isVisible(el)) continue;
+            if (!isOverlayNode(el)) continue;
             var txt = norm(el.textContent || '');
             if (!txt || txt.length < 4 || txt.length > 260) continue;
             if (!/退出|退出登录|确认退出|切换账号|切换帐号|更换账号|更换帐号|确认切换/.test(txt)) continue;
@@ -784,7 +854,7 @@
                 var accRes = findAccountInput(p);
                 if (accRes.status !== 'one') return { done: true, filled: false, reason: 'account_' + accRes.status };
                 var btnRes = findLoginButton(p, accRes.el);
-                if (btnRes.status !== 'one') return { done: true, filled: false, reason: 'button_' + btnRes.status };
+                if (btnRes.status !== 'one') return { done: true, filled: false, reason: 'button_' + btnRes.status + '_' + (btnRes.count || 0) };
                 if (typeof args.account !== 'string' || typeof args.password !== 'string' || !args.account || !args.password) {
                     return { done: true, filled: false, reason: 'missing_args' };
                 }
@@ -803,7 +873,7 @@
                 var accRes2 = findAccountInput(p2);
                 if (accRes2.status !== 'one') return { done: true, clicked: false, reason: 'account_' + accRes2.status };
                 var btnRes2 = findLoginButton(p2, accRes2.el);
-                if (btnRes2.status !== 'one') return { done: true, clicked: false, reason: 'button_' + btnRes2.status };
+                if (btnRes2.status !== 'one') return { done: true, clicked: false, reason: 'button_' + btnRes2.status + '_' + (btnRes2.count || 0) };
                 return { done: true, clicked: clickEl(btnRes2.el) };
             }
             case 'check_result': {
@@ -819,7 +889,7 @@
     }
 
     window.__wigLH = {
-        version: 3,
+        version: 5,
         exec: function (action, args, key) {
             var out;
             try {

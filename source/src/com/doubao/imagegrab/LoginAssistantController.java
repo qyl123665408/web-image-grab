@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.webkit.ValueCallback;
+import android.webkit.WebBackForwardList;
 import android.webkit.WebView;
 
 import org.json.JSONArray;
@@ -93,8 +94,10 @@ public class LoginAssistantController {
     private long verifyMeClickedAt = 0;
     private int verifyMeClicks = 0;
     private int emptyInspectCount = 0;
+    private int inspectBackTries = 0;
     private boolean profileScrolled = false;
     private int accountNavAttempts = 0;
+    private int accountNavEmptyTries = 0;
     private final HashSet<String> accountNavSkip = new HashSet<>();
 
     private final Runnable tickRunnable = new Runnable() {
@@ -195,13 +198,15 @@ public class LoginAssistantController {
         verifyMeClickedAt = 0;
         verifyMeClicks = 0;
         emptyInspectCount = 0;
+        inspectBackTries = 0;
         profileScrolled = false;
         accountNavAttempts = 0;
+        accountNavEmptyTries = 0;
         accountNavSkip.clear();
         sessionStartedAt = SystemClock.uptimeMillis();
         state = State.INSPECT;
         stateStartedAt = sessionStartedAt;
-        stateDeadline = sessionStartedAt + 15000;
+        stateDeadline = sessionStartedAt + 30000;
 
         notifyStatus("正在检查登录状态…", true);
         mainHandler.removeCallbacks(tickRunnable);
@@ -449,13 +454,32 @@ public class LoginAssistantController {
                     return;
                 }
                 emptyInspectCount++;
-                if (emptyInspectCount >= 2 && !tabClickAttempted) {
+                if (emptyInspectCount >= 2 && inspectBackTries < 2 && canGoBackSameSite()) {
+                    // 用户可能停在「系统设置」等二级页启动切换：同站历史里返回上一页再查，
+                    // 避免直接把二级页当成「没有登录入口」而失败
+                    inspectBackTries++;
+                    emptyInspectCount = 0;
+                    notifyStatus("当前页面没有登录入口，正在返回上一页…", true);
+                    webView.goBack();
+                    scheduleTick(500);
+                } else if (emptyInspectCount >= 2 && !tabClickAttempted) {
                     enter(State.TRY_PASSWORD_TAB, 5000);
                 } else {
                     scheduleTick(550);
                 }
             }
         });
+    }
+
+    private boolean canGoBackSameSite() {
+        try {
+            WebBackForwardList list = webView.copyBackForwardList();
+            if (list == null || list.getCurrentIndex() <= 0) return false;
+            String prev = list.getItemAtIndex(list.getCurrentIndex() - 1).getUrl();
+            return prev != null && SiteAdapters.isAllowedPage(siteHost, prev);
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     private void beginLogoutFlow() {
@@ -499,7 +523,7 @@ public class LoginAssistantController {
                     return;
                 }
                 if (res.optBoolean("clicked")) {
-                    enter(State.AFTER_CLICK_ME, 15000);
+                    enter(State.AFTER_CLICK_ME, 30000);
                 } else {
                     String reason = res.optString("reason", "");
                     if ("ambiguous".equals(reason)) {
@@ -566,6 +590,10 @@ public class LoginAssistantController {
                     fail("底部「我 / 我的」入口不唯一，无法确定要点击哪一个");
                     return;
                 }
+                if (res.optBoolean("hasLogoutConfirm")) {
+                    clickVisibleLogoutConfirm();
+                    return;
+                }
                 // 先滚动一次，兼容「退出登录」在页面底部懒加载的情况
                 if (!profileScrolled) {
                     profileScrolled = true;
@@ -614,16 +642,44 @@ public class LoginAssistantController {
                         scheduleTick(500);
                         return;
                     }
+                    accountNavEmptyTries = 0;
                     accountNavAttempts++;
-                    enter(State.WAIT_ACCOUNT_NAV, 12000);
+                    enter(State.WAIT_ACCOUNT_NAV, 30000);
                     scheduleTick(450);
                 } else {
                     String reason = res.optString("reason", "");
                     if ("ambiguous".equals(reason)) {
                         fail("页面上有多个「退出登录 / 切换账号 / 设置」入口，无法确定要点击哪一个");
+                    } else if (accountNavEmptyTries < 16) {
+                        // 「我的」页或二级页常由 JS 异步渲染（接口返回后才出现系统设置 / 退出登录），
+                        // 单次探测为空不代表没有入口：继续等待并重试，期间页面若出现退出 / 登录表单会立即走对应流程
+                        accountNavEmptyTries++;
+                        notifyStatus("正在等待页面加载退出登录 / 切换账号入口…", true);
+                        scheduleTick(600);
                     } else {
                         fail("没有找到「退出登录 / 切换账号」入口，也未找到可进入的设置或账号安全入口，请手动退出或切换账号");
                     }
+                }
+            }
+        });
+    }
+
+    private void clickVisibleLogoutConfirm() {
+        runJsStep("click_logout_confirm", null, new StepCallback() {
+            @Override
+            public void onResult(JSONObject confRes) {
+                if (!running) return;
+                if (confRes.optBoolean("clicked")) {
+                    clickedConfirm = true;
+                    clickedLogout = true;
+                    confirmClickAt = SystemClock.uptimeMillis();
+                    logoutClickAt = confirmClickAt;
+                    enter(State.WAIT_LOGOUT_CONFIRM, 10000);
+                    scheduleTick(500);
+                } else if ("ambiguous".equals(confRes.optString("reason", ""))) {
+                    fail("切换账号 / 退出确认弹层有多个确认按钮，无法确定要点击哪一个");
+                } else {
+                    scheduleTick(500);
                 }
             }
         });
@@ -682,25 +738,7 @@ public class LoginAssistantController {
                     return;
                 }
                 if (res.optBoolean("hasLogoutConfirm")) {
-                    long now = SystemClock.uptimeMillis();
-                    runJsStep("click_logout_confirm", null, new StepCallback() {
-                        @Override
-                        public void onResult(JSONObject confRes) {
-                            if (!running) return;
-                            if (confRes.optBoolean("clicked")) {
-                                clickedConfirm = true;
-                                clickedLogout = true;
-                                confirmClickAt = SystemClock.uptimeMillis();
-                                logoutClickAt = confirmClickAt;
-                                enter(State.WAIT_LOGOUT_CONFIRM, 10000);
-                                scheduleTick(500);
-                            } else if ("ambiguous".equals(confRes.optString("reason", ""))) {
-                                fail("切换账号 / 退出确认弹层有多个确认按钮，无法确定要点击哪一个");
-                            } else {
-                                scheduleTick(500);
-                            }
-                        }
-                    });
+                    clickVisibleLogoutConfirm();
                     return;
                 }
                 long now = SystemClock.uptimeMillis();
@@ -888,6 +926,8 @@ public class LoginAssistantController {
         if ("account_none".equals(reason)) return "没有找到登录账号输入框，已停止自动填写";
         if ("account_ambiguous".equals(reason)) return "匹配到多个登录账号输入框，已停止自动填写";
         if (reason.startsWith("account_")) return "没有唯一确定登录账号输入框，已停止自动填写";
+        if (reason.startsWith("button_ambiguous")) return "匹配到多个登录按钮，无法确定点击哪一个，已停止自动填写";
+        if (reason.startsWith("button_none")) return "没有找到登录按钮，已停止自动填写";
         if (reason.startsWith("button_")) return "没有唯一确定登录按钮，已停止自动填写";
         if ("account_not_written".equals(reason)) return "登录账号未能写入表单，请手动完成";
         if ("password_not_written".equals(reason)) return "密码未能写入表单，请手动完成";
