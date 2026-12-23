@@ -1,14 +1,14 @@
 {
-  "versionCode": 20,
-  "versionName": "1.12.1",
+  "versionCode": 21,
+  "versionName": "1.12.2",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.1.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.2.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.1.apk",
-  "apkSha256": "a0e30b5b3a2fcad92145cf11c5d283460ee6ce5eb6e326f3d772150b8193b875",
-  "notes": "v1.12.1 修复登录助手在真实站点上的三类识别失败：\n1. 「我的」页明明有系统设置 / 退出登录却报找不到：页面常是点击后异步渲染，空结果不再立即失败，最多等待重试 16 次（约 10 秒）并持续提示「正在等待页面加载退出登录 / 切换账号入口…」；同时弹层判定不再把 class 里带 dialog/alert/sheet 字样的整页容器误当弹层过滤掉页面入口\n2. 停在「系统设置」等二级页启动切换时直接报没有登录入口：现在初始检查无结果时会自动返回同站上一页（最多 2 次）再继续查找\n3. 登录页账号、密码框已识别但报「没有唯一确定登录按钮」：登录按钮优先当前屏幕内候选，过滤被 overflow 裁剪、排在屏幕外或被其他层遮挡的隐藏登录表单按钮；扩展「登入 / 确认登录 / 登录帐号」等按钮文字；失败提示区分「没找到登录按钮」与「匹配到多个登录按钮」\n4. 文字归一化去除零宽字符；退出确认弹层出现时优先点击确认而不是点到弹层后面的设置项；沿用 v1.12.0 的安全白名单与危险入口保护\n直接覆盖安装即可，不改数据库与权限"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
+  "apkSha256": "b6a0d1e50f21b906dafa554fb5ce5affef523273e7f324b4525dc23863762925",
+  "notes": "v1.12.2 修复登录助手在 uni-app 等自定义标签网页上识别不到「退出登录 / 登录」的问题：\n1. 「我的」页退出登录就在眼前，却一直提示「正在等待页面加载退出登录 / 切换账号入口…」：旧逻辑只扫描 a/button/div/span 等标准标签，uni-app 常见的 <uni-view>、<uni-text>、<uni-button>、Vant 等自定义标签全部漏掉。现在改为遍历页面所有文本节点识别文字，不依赖标签名，并把命中的文字提升到 <uni-button> / .btn 等真正可点击的按钮\n2. 登录页找得到账号密码框，却报「没有找到登录按钮」：登录按钮同样支持自定义标签；如果页面顶部还有「登录」入口，会先排除位于密码框上方的入口，避免误点顶部入口导致页面刷新；按钮在折叠下方时也能定位并滚动后点击\n3. 退出确认弹层（含自定义 uni-modal）的确认按钮识别同步支持自定义标签\n4. 账号、密码框识别逻辑保持不变，兼容 uni-app 把占位文字放在单独占位层的结构\n真机（平板）仿 uni-app 页面验收：未登录首页→登录 alpha、alpha→退出登录→自定义确认弹层→登录页→beta 全流程成功\n直接覆盖安装即可，不改数据库与权限"
 }

@@ -135,18 +135,103 @@
         return out;
     }
 
-    function findExact(texts, selector) {
-        var sel = selector || 'a,button,[role="button"],[role="tab"],[role="link"],li,div,span,p,label,input[type="button"],input[type="submit"]';
-        var all = document.querySelectorAll(sel);
+    function dedupeExact(nodes) {
         var out = [];
+        for (var i = 0; i < nodes.length; i++) {
+            if (out.indexOf(nodes[i]) < 0) out.push(nodes[i]);
+        }
+        return out;
+    }
+
+    // 遍历所有文本节点（不依赖标签名），兼容 uni-app / 小程序 H5 的 <uni-view>、<uni-text>、<uni-button>、
+// Vant / WeUI 自定义组件等非标准标签；只返回直接包含指定文字的元素
+    function textParents(root, test) {
+        var out = [];
+        var r = root || document.body || document.documentElement;
+        if (!r || !document.createTreeWalker) return out;
+        try {
+            var w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT, null, false);
+            var n;
+            while ((n = w.nextNode())) {
+                var p = n.parentElement;
+                if (!p) continue;
+                var tag = p.tagName;
+                if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEXTAREA' || tag === 'OPTION') continue;
+                var t = norm(n.nodeValue);
+                if (!t) continue;
+                if (test(t)) out.push(p);
+            }
+        } catch (e) {
+        }
+        return out;
+    }
+
+    function exactTextParents(root, texts) {
+        var map = {};
+        for (var i = 0; i < texts.length; i++) map[texts[i]] = true;
+        return textParents(root, function (t) { return !!map[t]; });
+    }
+
+    function btnishClass(el) {
+        var cls = (el.className && typeof el.className === 'string' ? el.className : '').toLowerCase();
+        var id = (el.id || '').toLowerCase();
+        var toks = (cls + ' ' + id).split(/\s+/);
+        for (var i = 0; i < toks.length; i++) {
+            var t = toks[i];
+            if (!t) continue;
+            // 排除 button-group / btn-wrap 这类“包裹容器”，避免把外层容器当按钮点
+            if (/(group|wrap|wrapper|container|list|box|bar|row|panel)/.test(t)) continue;
+            if (/^(btn|button|submit)$/.test(t)) return true;
+            if (/(^|[-_])(btn|button|submit)$/.test(t)) return true;
+            if (/^(btn|button|submit)[-_]/.test(t)) return true;
+            if (/(btn|button)btn$/.test(t)) return true;
+        }
+        return false;
+    }
+
+    // 把文字节点提升到真正可点击的按钮容器：<uni-button> / <van-button> / <taro-button-core> / .btn 等
+    function clickableTarget(el) {
+        if (!el) return el;
+        var cur = el, d = 0;
+        while (cur && d < 3) {
+            var tag = (cur.tagName || '').toLowerCase();
+            if (tag === 'button' || tag === 'a' || tag === 'input') return cur;
+            if (cur.getAttribute && (cur.getAttribute('role') || '').toLowerCase() === 'button') return cur;
+            if (!/(group|wrap|wrapper|container|list|box|bar|row|panel)/.test(tag) &&
+                (/-button($|-)|^button($|-)|btn($|-)/.test(tag))) return cur;
+            if (btnishClass(cur)) return cur;
+            cur = cur.parentElement; d++;
+        }
+        return el;
+    }
+
+    function findExact(texts, selector) {
+        var out = [];
+        // 1) 直接文本节点：覆盖所有标准与自定义标签（uni-text / uni-view / van-cell 等）
+        var byText = exactTextParents(document.body || document.documentElement, texts);
+        for (var a = 0; a < byText.length; a++) out.push(byText[a]);
+        // 2) 原生 input 按钮
+        var ins = document.querySelectorAll('input[type="button"],input[type="submit"]');
+        for (var b = 0; b < ins.length; b++) {
+            if (texts.indexOf(textOf(ins[b])) >= 0) out.push(ins[b]);
+        }
+        // 3) 兜底：文字被拆分到多个子节点（如 <button><span>登</span><span>录</span></button>）或非文本内容
+        var sel = selector || 'a,button,[role="button"],[role="tab"],[role="link"],li,div,span,p,label,[class*="btn" i],[class*="button" i]';
+        var all = document.querySelectorAll(sel);
         for (var i = 0; i < all.length; i++) {
             var el = all[i];
             var t = textOf(el);
             if (texts.indexOf(t) < 0) continue;
-            if (!isUsable(el)) continue;
             out.push(el);
         }
-        return dedupeDeepest(out);
+        var filtered = [];
+        for (var k = 0; k < out.length; k++) {
+            var e = clickableTarget(out[k]);
+            if (!e || filtered.indexOf(e) >= 0) continue;
+            if (!isUsable(e)) continue;
+            filtered.push(e);
+        }
+        return dedupeDeepest(filtered);
     }
 
     function viewportInfo() {
@@ -490,61 +575,108 @@
     }
 
     function findLoginButton(pwd, account) {
-        var all = document.querySelectorAll('button,input[type="submit"],input[type="button"],[role="button"],a,div,span');
-        var usable = [], inVp = [];
+        var raw = [];
+        // 1) 文本节点直接命中登录文案：兼容 uni-app / Vant / 小程序 H5 等自定义标签按钮，
+        //    不依赖 button/div/span 标签名；命中后提升到 <uni-button> / .btn 等真正可点的容器
+        var byText = textParents(document.body || document.documentElement, function (t) {
+            return S.LOGIN_BUTTON_TEXTS.indexOf(t) >= 0;
+        });
+        for (var a = 0; a < byText.length; a++) raw.push(clickableTarget(byText[a]));
+        // 2) 原生 input 按钮
+        var ins = document.querySelectorAll('input[type="submit"],input[type="button"]');
+        for (var b = 0; b < ins.length; b++) raw.push(ins[b]);
+        // 3) 兜底：文字被拆分到多个子节点，或按钮容器由子元素拼出文案
+        var sel = 'button,a,[role="button"],[role="tab"],[class*="btn" i],[class*="button" i],[class*="submit" i],div,span';
+        var all = document.querySelectorAll(sel);
         for (var i = 0; i < all.length; i++) {
-            var el = all[i];
+            var t = textOf(all[i]);
+            if (S.LOGIN_BUTTON_TEXTS.indexOf(t) < 0) continue;
+            raw.push(clickableTarget(all[i]));
+        }
+        // 按元素本身去重：不再用“保留最内层”，否则会把 <uni-button> 丢掉只剩内部 <uni-text>
+        var cand = [];
+        for (var c = 0; c < raw.length; c++) {
+            if (raw[c] && cand.indexOf(raw[c]) < 0) cand.push(raw[c]);
+        }
+        var valid = [];
+        var pwdTop = pwd.getBoundingClientRect().top;
+        for (var j = 0; j < cand.length; j++) {
+            var el = cand[j];
             var tag = el.tagName;
-            var t = (tag === 'INPUT') ? norm(el.value || '') : textOf(el);
+            var txt = (tag === 'INPUT') ? norm(el.value || '') : textOf(el);
             var isSubmit = tag === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'submit';
-            if (S.LOGIN_BUTTON_TEXTS.indexOf(t) < 0 && !(isSubmit && /登录|登陆|login/i.test(t))) continue;
+            if (S.LOGIN_BUTTON_TEXTS.indexOf(txt) < 0 && !(isSubmit && /登录|登陆|login/i.test(txt))) continue;
+            // 排除“密码登录/账号登录”切换标签
+            if (/密码登录|账号登录|帐号登录|验证码登录|短信登录/.test(txt)) continue;
             if (!isUsable(el)) continue;
             var r = el.getBoundingClientRect();
             if (r.width < 24 || r.height < 16) continue;
             if (!inHorizontalViewport(el)) continue;
-            // 排除“密码登录/账号登录”切换标签
-            if (/密码登录|账号登录|帐号登录|验证码登录|短信登录/.test(t)) continue;
-            // 中心点被其他层完全遮挡的按钮不是当前可见的提交按钮（如叠在下面的另一套登录表单）
-            if (!isTopmostAtCenter(el)) continue;
-            usable.push(el);
-            if (inViewport(el)) inVp.push(el);
+            valid.push({ el: el, r: r });
         }
-        usable = dedupeDeepest(usable);
-        inVp = dedupeDeepest(inVp);
+        // 登录页顶部往往还有一个「登录」入口/标题。真正的提交按钮一定在密码框下方或同一水平区域，
+        // 先把完全位于密码框上方的候选剔掉，避免在表单按钮需要滚动才露出时误点顶部入口导致页面刷新
+        var below = [];
+        for (var vb = 0; vb < valid.length; vb++) {
+            if (valid[vb].r.bottom > pwdTop + 10) below.push(valid[vb]);
+        }
+        if (below.length > 0) valid = below;
+        var usable = [], inVp = [], relaxed = [], relaxedVp = [];
+        for (var v = 0; v < valid.length; v++) {
+            var ve = valid[v].el;
+            relaxed.push(ve);
+            if (inViewport(ve)) relaxedVp.push(ve);
+            // 中心点被其他层完全遮挡的按钮不是当前可见的提交按钮（如叠在下面的另一套登录表单）
+            if (!isTopmostAtCenter(ve)) continue;
+            usable.push(ve);
+            if (inViewport(ve)) inVp.push(ve);
+        }
+        // 自定义组件（uni-button 等）有时中心点命中内部文字节点、透明遮罩或 pointer-events 布局与原生按钮不同；
+        // 严格过滤后一个候选都不剩时，回退到“可见 + 尺寸 + 文案命中”的候选，避免真实按钮被全部误杀
+        if (usable.length === 0 && relaxed.length > 0) {
+            usable = relaxed;
+            inVp = relaxedVp;
+        }
+        usable = dedupeExact(usable);
+        inVp = dedupeExact(inVp);
         // 登录表单在当前屏幕内，优先使用视口内的登录按钮；这样另一套未显示的登录方式
         // （被 overflow 裁剪 / 纵向排在屏幕外）里的「登录」按钮不会造成多候选误判
         var nodes = inVp.length > 0 ? inVp : usable;
         if (nodes.length === 0) return { status: 'none', el: null, count: 0 };
         var scored = [];
-        for (var j = 0; j < nodes.length; j++) {
-            var b = nodes[j];
-            var tagN = b.tagName;
+        for (var k = 0; k < nodes.length; k++) {
+            var bt = nodes[k];
+            var tagN = (bt.tagName || '').toUpperCase();
+            var lowTag = tagN.toLowerCase();
             var score = 0;
-            var type = (b.getAttribute('type') || '').toLowerCase();
+            var type = (bt.getAttribute('type') || '').toLowerCase();
+            var customBtn = tagN !== 'BUTTON' && tagN !== 'INPUT' && (/(^|[-_])(button|btn)($|[-_])/.test(lowTag) || /^button[-_]|^btn[-_]|btn$/.test(lowTag) || btnishClass(bt));
             if (tagN === 'BUTTON') score += 55;
             if (tagN === 'INPUT' && type === 'submit') score += 60;
             if (tagN === 'INPUT' && type === 'button') score += 40;
-            if (b.getAttribute('role') === 'button') score += 30;
+            // 自定义按钮标签：uni-button / van-button / taro-button-core 等
+            if (customBtn) score += 55;
+            if (bt.getAttribute('role') === 'button') score += 30;
             var form = pwd.form || pwd.closest('form');
-            if (form && b.closest('form') === form) score += 30;
-            var r = b.getBoundingClientRect(), rp = pwd.getBoundingClientRect();
-            var d = verticalDistance(b, pwd);
+            if (form && bt.closest('form') === form) score += 30;
+            var rb = bt.getBoundingClientRect(), rp = pwd.getBoundingClientRect();
+            var d = verticalDistance(bt, pwd);
             if (d <= 320) score += 15;
-            if (r.top >= rp.top - 10) score += 20; // 登录按钮通常与密码框同区且在下方
+            if (rb.top >= rp.top - 10) score += 20; // 登录按钮通常与密码框同区且在下方
             else score -= 50; // 密码框上方/页头的「登录」入口不是表单提交按钮
-            if (r.top >= rp.bottom - 20) score += 20;
-            if (Math.abs((r.left + r.right) / 2 - (rp.left + rp.right) / 2) <= 48) score += 15;
-            if (account && r.top >= account.getBoundingClientRect().bottom - 10) score += 5;
-            if (inViewport(b)) score += 25; else if (r.bottom <= 0 || r.top >= viewportInfo().vh) score -= 35;
-            // 过宽的大容器不是按钮
-            if (tagN === 'DIV' || tagN === 'SPAN') {
-                if (r.height > 120) score -= 80;
-                var cls = ((b.className || '') + ' ' + (b.id || '')).toString().toLowerCase();
+            if (rb.top >= rp.bottom - 20) score += 20;
+            if (Math.abs((rb.left + rb.right) / 2 - (rp.left + rp.right) / 2) <= 48) score += 15;
+            if (account && rb.top >= account.getBoundingClientRect().bottom - 10) score += 5;
+            if (inViewport(bt)) score += 25; else if (rb.bottom <= 0 || rb.top >= viewportInfo().vh) score -= 35;
+            // 非按钮标签（div/span/自定义 view）按普通容器规则评分：过宽的大容器不是按钮，带 btn 类名加分
+            if (tagN !== 'BUTTON' && tagN !== 'INPUT' && !customBtn) {
+                if (rb.height > 120) score -= 80;
+                var cls = ((bt.className && typeof bt.className === 'string' ? bt.className : '') + ' ' + (bt.id || '')).toString().toLowerCase();
                 if (/btn|button|submit|login-btn|loginbtn/.test(cls)) score += 20;
                 if (/tab|switch|link|title/.test(cls)) score -= 20;
             }
-            if (b.closest('header,nav,footer')) score -= 25;
-            scored.push({ el: b, score: score });
+            if (bt.closest('header,nav,footer')) score -= 25;
+            scored.push({ el: bt, score: score });
         }
         scored.sort(function (a, b) { return b.score - a.score; });
         if (scored[0].score < 30) return { status: 'none', el: null, count: scored.length };
@@ -557,16 +689,28 @@
     function findPasswordTab() {
         var list = findExact(S.PASSWORD_TAB_TEXTS);
         if (list.length === 0) {
-            // 兼容「使用密码登录 / 用密码登录 / 用户名登录」等短标签，只接受短文本且唯一
-            var all = document.querySelectorAll('a,button,[role="tab"],[role="button"],li,span,div,p');
+            // 兼容「使用密码登录 / 用密码登录 / 用户名登录」等短标签，只接受短文本且唯一；
+            // 用文本节点遍历，兼容 uni-app / 自定义组件标签
             var picked = [];
-            for (var k = 0; k < all.length; k++) {
-                var el = all[k], t = textOf(el);
-                if (!t || t.length > 12) continue;
-                if (!/^(使用|用)?密码(登录|登陆)$|^(账号|账号密码)登录$|^用户名登录$/.test(t)) continue;
+            var tabRe = /^(使用|用)?密码(登录|登陆)$|^(账号|帐号|账号密码)登录$|^(账号|帐号)?密码登陆$|^用户名登录$/;
+            var parents = textParents(document.body || document.documentElement, function (t) {
+                return t.length <= 12 && tabRe.test(t);
+            });
+            for (var k = 0; k < parents.length; k++) {
+                var el = parents[k];
                 if (!isUsable(el)) continue;
                 if (!inHorizontalViewport(el)) continue;
                 picked.push(el);
+            }
+            // 兜底：文字被拆成多个子节点的标签
+            var all = document.querySelectorAll('a,button,[role="tab"],[role="button"],li,span,div,p,[class*="tab" i]');
+            for (var m = 0; m < all.length; m++) {
+                var e2 = all[m], t2 = textOf(e2);
+                if (!t2 || t2.length > 12) continue;
+                if (!tabRe.test(t2)) continue;
+                if (!isUsable(e2)) continue;
+                if (!inHorizontalViewport(e2)) continue;
+                picked.push(e2);
             }
             list = dedupeDeepest(picked);
         }
@@ -688,7 +832,7 @@
         var preferred = ['退出登录', '退出登陆', '确认退出', '确认切换', '确定切换', '确定', '确认', '退出', '切换'];
         for (var a = 0; a < roots.length; a++) {
             var root = roots[a];
-            var els = root.querySelectorAll('button,a,[role="button"],input[type="button"],input[type="submit"],div,span');
+            var els = root.querySelectorAll('*');
             for (var b = 0; b < els.length; b++) {
                 var e = els[b];
                 var t = textOf(e);
@@ -889,7 +1033,7 @@
     }
 
     window.__wigLH = {
-        version: 5,
+        version: 6,
         exec: function (action, args, key) {
             var out;
             try {
