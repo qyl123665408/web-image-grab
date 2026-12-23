@@ -1,16 +1,16 @@
 # 网页抓图（WebImageGrab）
 
-安卓手机 / 安卓平板上的网页图片批量抓取工具：内置浏览器打开网页，一键列出本页所有图片，自由排序、批量勾选、自定义命名，再按需「批量保存到相册」或「打包 ZIP」（默认先存软件内，也可选直接保存到相册/系统）。**v1.10.0 新增「悬浮收图」**：在系统其他浏览器里长按复制图片地址，点悬浮球（或收图面板按钮）读取一次剪贴板，把图片收进软件内「收图夹」（最多 500 张），再复用选图页的筛选、首尾连选、按宽度、排序、保存到相册与打包 ZIP；只在点击时读取、不自动扫描网页 / 不截屏录屏 / 不使用无障碍 / 不后台轮询剪贴板。软件内压缩包面板提供「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口：默认单选可把单个 ZIP 送入漫藏 V1 单话导入（可新建漫画或插入任意位置）；「追加章节」在漫藏 3.6.0+ 默认直接拉起漫藏「选择要追加的作品」页（总选书模式 `SELECT_BOOK`，不用输入书名），用户点选已有作品后追加到末尾，开启多选后按勾选顺序把多个 ZIP 批量追加为多话（不合并压缩包）；旧版漫藏仅在用户明确选择后回退到输入书名方式。多选「导入相册」可把多个 ZIP 一次另存到所选文件夹。纯本地运行，不上传任何数据；零第三方依赖，只用了 Android 框架自带 API。
+安卓手机 / 安卓平板上的网页图片批量抓取工具：内置浏览器打开网页，一键列出本页所有图片，自由排序、批量勾选、自定义命名，再按需「批量保存到相册」或「打包 ZIP」（默认先存软件内，也可选直接保存到相册/系统）。**v1.11.0 新增「账号管家」与内置浏览器「账号」登录助手**：在独立「账号管家」里按网站收录并保存多个账号密码（独立 `vault.db`，Android Keystore AES-256-GCM 加密，进入与切换前需系统锁屏验证，窗口禁止截屏）；内置浏览器工具栏新增「账号」第 5 键，按站点显示账号列表，选一个账号即可完成「未登录直接登录 / 已登录先退出再登录」；首版适配器采用**通用文字识别**（底部「我 / 我的」、顶部「登录 / 立即登录」、「退出登录」、密码登录表单），仅对 HTTPS 且同主机页面自动填写，不读取 / 导出 Cookie，遇到验证码、未勾选协议、多个候选或找不到入口会停下提示，不绕过验证不重试。**v1.10.0 新增「悬浮收图」**：在系统其他浏览器里长按复制图片地址，点悬浮球（或收图面板按钮）读取一次剪贴板，把图片收进软件内「收图夹」（最多 500 张），再复用选图页的筛选、首尾连选、按宽度、排序、保存到相册与打包 ZIP；只在点击时读取、不自动扫描网页 / 不截屏录屏 / 不使用无障碍 / 不后台轮询剪贴板。软件内压缩包面板提供「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口：默认单选可把单个 ZIP 送入漫藏 V1 单话导入（可新建漫画或插入任意位置）；「追加章节」在漫藏 3.6.0+ 默认直接拉起漫藏「选择要追加的作品」页（总选书模式 `SELECT_BOOK`，不用输入书名），用户点选已有作品后追加到末尾，开启多选后按勾选顺序把多个 ZIP 批量追加为多话（不合并压缩包）；旧版漫藏仅在用户明确选择后回退到输入书名方式。多选「导入相册」可把多个 ZIP 一次另存到所选文件夹。纯本地运行，不上传任何数据；零第三方依赖，只用了 Android 框架自带 API。
 
-> Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. **v1.10.0 adds cross-browser collection**: long-press-copy an image address in another browser, tap the floating ball (or the panel button) to read the clipboard once, collect up to 500 verified images in the in-app "收图夹", then reuse the picker's filtering, first/last range select, width grouping, sorting, gallery save and ZIP packing. ZIPs stored in the app are managed in the archive panel: `多选` (default off = single) / `导入漫藏` (V1 single-chapter import, insert or create) / `追加章节` (V2 append to an existing book; on Mancang 3.6.0+ opens Mancang's book picker via `SELECT_BOOK`, single or batch in selection order) / `导入相册` (save ZIP copies). Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
+> Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. **v1.11.0 adds an encrypted Account Vault and in-browser login assistant**: store per-site accounts in an independent `vault.db` (Android Keystore AES-256-GCM, device-screen-lock verification, FLAG_SECURE), then use the fifth toolbar button `账号` to switch accounts (log out first if needed) via generic visible-text recognition on HTTPS same-host pages; stops on captcha, unchecked agreement, ambiguous or missing entries, never reads/exports cookies. **v1.10.0 adds cross-browser collection**: long-press-copy an image address in another browser, tap the floating ball (or the panel button) to read the clipboard once, collect up to 500 verified images in the in-app "收图夹", then reuse the picker's filtering, first/last range select, width grouping, sorting, gallery save and ZIP packing. ZIPs stored in the app are managed in the archive panel: `多选` (default off = single) / `导入漫藏` (V1 single-chapter import, insert or create) / `追加章节` (V2 append to an existing book; on Mancang 3.6.0+ opens Mancang's book picker via `SELECT_BOOK`, single or batch in selection order) / `导入相册` (save ZIP copies). Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
 
-**当前版本：v1.10.0**（versionCode 15）
+**当前版本：v1.11.0**（versionCode 16）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.10.0.apk`**（历史版本 `apk/WebImageGrab-v1.9.0.apk`、`v1.8.1`、`v1.8.0`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
+- 最新安装包：**`apk/WebImageGrab-v1.11.0.apk`**（历史版本 `apk/WebImageGrab-v1.10.0.apk`、`v1.9.0`、`v1.8.1`、`v1.8.0`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
-- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 164.5 KB（168473 字节）。
+- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 208.6 KB（213597 字节）。
 
 > ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装新版。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装（数据库增量升级，保留历史下载记录）。
 
@@ -23,7 +23,7 @@
 
 - **内置浏览器**：顶部地址栏输入网址或搜索词；需要登录才能看的网站直接在这里登录即可。
 - **浏览记录与书签收藏（v1.4.0）**：
-  - 地址栏下方固定工具栏：`☆ 收藏本页` / `书签` / `浏览记录`；
+  - 地址栏下方固定工具栏（v1.11.0 起为 5 键）：`☆ 收藏本页` / `书签` / `浏览记录` / `悬浮收图` / `账号`；
   - 打开 `http` / `https` 网页自动记录浏览历史，按 URL 去重、累加访问次数并更新时间，最多保留最近 1000 条；
   - 一键收藏 / 取消收藏当前页（已收藏显示 `★ 已收藏`，金色高亮），网页标题异步到达后自动同步书签与历史标题；
   - 「书签」「浏览记录」面板支持点击条目重新打开、单条删除、清空全部（二次确认），按返回键或「关闭」收起；v1.8.1 起长列表滚动中暂停刷新、数据未变不重绘、刷新后保持可见位置，不会再被弹回顶部；
@@ -46,12 +46,18 @@
   - **打包 ZIP**：默认「存到软件内（推荐）」，打包到应用私有目录 `files/exports/`，不写入相册、不新增权限；也可在命名弹窗选「直接保存到相册/系统…」继续走系统文件选择器另存。按确认顺序流式打包（UTF-8 中文文件名，Android / Windows 均可正常解压）；同名时自动追加 `_2`、`_3`，不覆盖旧包；取消或失败自动清理暂存文件与未完成压缩包。
   - 两种方式都只搬运原始字节，不缩放、不重新编码；支持 JPG / PNG / WebP / GIF / BMP / AVIF / SVG 等原始扩展名。
 - **悬浮收图（v1.10.0，跨浏览器收集图片地址）**：
-  - 主界面工具栏变为 4 键：`☆ 收藏本页` / `书签` / `浏览记录` / `悬浮收图`；点「悬浮收图」打开可见面板（收图夹 N/500、最近收集、使用说明、`开启悬浮窗` / `关闭悬浮窗`、`从剪贴板收图`、`打开收图夹（N）`、`清空收图夹`）。
+  - 主界面工具栏变为 5 键（v1.11.0）：`☆ 收藏本页` / `书签` / `浏览记录` / `悬浮收图` / `账号`；底部仍为 5 键；点「悬浮收图」打开可见面板（收图夹 N/500、最近收集、使用说明、`开启悬浮窗` / `关闭悬浮窗`、`从剪贴板收图`、`打开收图夹（N）`、`清空收图夹`）。
   - 开启悬浮窗需依次确认说明、系统通知权限与「显示在其他应用的上层」权限；悬浮球为蓝色 52dp 圆球，右上角徽标显示收图夹总数，可拖动并吸附左右边缘，在本应用内自动隐藏，在系统其他浏览器 / 应用中显示；点击悬浮球打开独立任务中的收图页，`继续浏览` 直接回到原浏览器；前台服务常驻通知（静音分组）提供「打开收图夹」「关闭悬浮窗」。
   - **只在点击时读取一次剪贴板**：点悬浮球或面板「从剪贴板收图」才读取；收图页每次打开只自动读一次，失败可手动重试；不自动扫描网页、不截屏 / 录屏、不使用无障碍、不在后台轮询剪贴板。
   - 剪贴板解析：支持多行文本中提取 `http://` / `https://` 图片地址，最多一次 50 条；自动清理首尾空白与中文句号 / 逗号 / 分号等标点；协议与主机名小写规范化、去掉默认端口与 `#` 片段后去重；支持带扩展名、无扩展名、重定向地址与 SVG；非图片 / 非 URL 行忽略。校验只使用本应用自身 Cookie / UA，**不伪造 Referer**；403 / 401 等防盗链图片提示需用内置浏览器抓取；连接超时 / 5xx 分类提示；单批全部未新增时汇总「已存在 / 不是图片 / 需要登录 / 网络失败」数量。
   - 收图夹持久化在应用私有 SQLite / 文件（最多 500 张，保留收集顺序）；选择页复用抓图结果的筛选、首尾连选、按宽度、排序、保存到相册、打包 ZIP 与命名弹窗，默认名称「图片」；保存相册 / 打包 ZIP 使用空 Referer（从收图夹直接取图），原图字节不缩放不重新编码；ZIP 默认存软件内；清空收图夹需二次确认，只清收集记录与私有缩略图缓存，不影响已保存的相册文件、已打包 ZIP 或下载任务。
   - 与内置浏览器抓图的选择 / 排序持久化相互隔离；收图页不加载 WebView、不注入 `scan.js`。
+- **账号管家与登录助手（v1.11.0）**：
+  - 独立的「账号管家」（`VaultActivity`）：按网站收录名称 / 主页 URL，再为每个网站保存多个账号（备注名选填、登录账号、密码）；网站主机名自动规范化（忽略大小写与开头 `www.`，拒绝 `localhost`，同主机不重复收录）；窗口 `FLAG_SECURE` 禁止截屏 / 最近任务缩略图，每次进入或从后台返回都重新做系统锁屏验证（Android 10+ 优先系统 BiometricPrompt 指纹 / 人脸 / 锁屏密码，旧系统回退 KeyguardManager），取消验证不显示任何账号信息。
+  - 加密存储：独立数据库 `vault.db`（不改 `download.db` / `browser.db` / 收图夹）；密码与账号用 Android Keystore 的 AES-256-GCM 加密（随机 IV、每字段 AAD 绑定站点 / 账号 / 字段），列表页只解密账号、不批量解密密码；编辑账号时密码框不回显旧密码，留空保持原密码，输入新密码才替换；解密失败显示「无法解密」占位，不清空数据；删除网站二次确认并级联删除该站账号，不影响浏览器登录状态、图库与压缩包。
+  - 内置浏览器工具栏第 5 键「账号」：打开前同样要系统锁屏验证；页面未收录时面板显示当前主机与「收录当前网站」（带预填名称 / 地址进入账号管家）；已收录时列出账号，点一个账号即启动自动切换：**未登录** → 顶部「登录 / 立即登录」→ 切到「密码登录 / 账号登录」→ 填账号密码并点登录；**已登录** → 滚到底部点「退出登录」→ 处理页面确认弹层（`role=dialog` / `modal` 等）或 JS `confirm('…退出登录…')` → 再登录；登录成功后以页面出现「退出登录」（必要时点底部「我 / 我的」核对）为准。
+  - 通用可见文字识别，不依赖站点专属选择器：只读取当前顶层页面的可见 DOM 文字与结构，不访问 iframe / shadow DOM / Cookie / localStorage，不导出 Cookie；仅对 HTTPS 且主机与收录主机完全一致的页面自动填写，HTTP 页面只读提示并引导到 HTTPS；填表前与提交前都复核 URL。
+  - 安全边界：找不到入口、候选不唯一、验证码输入 / 图形滑块 / 未勾选同意协议 / 短信二次验证、页面显示账号或密码错误，都会立即停下并在状态条说明原因，交给用户手动完成；每次切换只执行一次，不自动重试；取消、退后台或页面跳到非 HTTPS / 其他站点立即停止；若已退出但后续登录失败，提示「已退出当前账号，但自动登录未完成：…」；状态条显示进度与结果（运行中可「取消」，结束可「关闭」），不影响已保存图片、ZIP 与下载任务。
 - **软件内压缩包（v1.5.0；v1.7.0 增加 V1 导入漫藏；v1.8.0 顶部统一入口 + 单选 / 多选；v1.9.0 增加 V2 追加章节；v1.10.0 追加章节支持免输书名的总选书模式）**：
   - 底部「压缩包」入口，列出保存在软件内的 ZIP：文件名、图片数量、大小、打包时间；v1.8.1 修复条目较多时向下滑动被后台刷新弹回顶部的问题（数据未变不重绘、滚动中暂停刷新、刷新后保持当前可见位置）；
   - 面板顶部横向四按钮：**`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `追加章节` / `导入相册`**；每次打开面板、关闭面板或退出选择模式后「多选」都回到默认关闭（单选）；点条目仍可「分享给其他应用」或「删除软件内压缩包」（删除不影响已导出的文件）；
@@ -84,6 +90,7 @@
 1. 打开 App，顶部输入网址（或搜索词）→ 点「前往」。
 2. 想留到以后再看的网页：点地址栏下方「☆ 收藏本页」；之后从「书签」或「浏览记录」里点一下即可重新打开。
 2.1 （v1.10.0）想收其他浏览器里的图片：先点工具栏「悬浮收图」→「开启悬浮窗」并按提示授予通知与「显示在其他应用的上层」权限；在系统浏览器里长按图片复制图片地址，点屏幕边缘的悬浮球即可把地址收进「收图夹」；之后从悬浮球或面板「打开收图夹」复用选图页进行保存 / 打包 ZIP。也可直接点面板「从剪贴板收图」。
+2.2 （v1.11.0）想自动切换网站账号：点工具栏「账号」→「管理账号」或面板「收录当前网站」，在账号管家里添加账号密码（保存需通过系统锁屏验证）；之后在已收录网站的 HTTPS 页面点「账号」并选择要用的账号即可。首次遇到验证码 / 未勾选协议 / 页面结构不匹配时会停下提示，按提示手动登录一次即可。
 3. 图片往下滑才出来的页面：先点底部「自动滚动」。
 4. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。想一次选中连续多张用「首尾连选」点首尾两张；想按原图宽度批量选同一宽度的图片用「按宽度」。
 5. 需要精细调整顺序：点底部「已选排序」→ 拖动 `≡` 或点选后置顶 / 置底 / 倒序。
@@ -94,8 +101,8 @@
 
 ```
 apk/
-  WebImageGrab-v1.10.0.apk     最新安装包
-  WebImageGrab-v1.9.0.apk      及更早的历史版本
+  WebImageGrab-v1.11.0.apk     最新安装包
+  WebImageGrab-v1.10.0.apk     及更早的历史版本
 docs/
   软件功能说明.md              面向使用者的功能文档
   代码说明.md                  面向开发者的代码文档
@@ -104,12 +111,14 @@ ProjectPlan/
   projectplan1.2.txt           v1.3.0 优化方案（外部评审提供）
   projectplan1.3.txt           v1.6.0 优化方案（首尾连选与按宽度分组全选）
   projectplan1.4.txt           v1.10.0 优化方案（悬浮收图 + 漫藏总选书追加）
+  projectplan1.5.txt           v1.11.0 优化方案（账号管家 + 登录助手）
 update.json                   应用内更新清单（含 apkSha256，App 启动时读取）
 README.md
 LICENSE                       MIT
 source/
   AndroidManifest.xml
   assets/scan.js              页面图片采集脚本（原地替换 blob 条目，保持网页原始顺序）
+  assets/login_helper.js      登录助手页面脚本：通用可见文字识别、登录表单填写、退出确认（v1.11.0 新增）
   res/drawable/ic_launcher.png
   src/com/doubao/imagegrab/
     MainActivity.java         界面与交互（浏览器工具栏、书签/浏览记录面板、选择/排序/首尾连选/按宽度分组面板、命名弹窗、下载面板、软件内压缩包面板、ZIP 状态弹窗）
@@ -127,6 +136,12 @@ source/
     ImageUrlValidator.java    图片地址校验（仅本应用 UA / Cookie，不伪造 Referer，分类失败原因；v1.10.0 新增）
     FloatingBallService.java  悬浮球前台服务：可拖动吸附、收图夹徽标、点击读取剪贴板、静音通知动作（v1.10.0 新增）
     CollectActivity.java      独立任务的收图页：读一次剪贴板、结果提示、继续浏览、打开收图夹（v1.10.0 新增）
+    VaultCrypto.java          Android Keystore AES-256-GCM 加解密（每字段 AAD、随机 IV、一次性随机键；v1.11.0 新增）
+    VaultStore.java           账号管家独立数据库 vault.db：站点/账号 CRUD、主机规范化、加密凭据（v1.11.0 新增）
+    VaultAuth.java            系统锁屏验证（BiometricPrompt 指纹/人脸/锁屏密码，旧系统 KeyguardManager 回退；v1.11.0 新增）
+    SiteAdapters.java         站点适配器注册与 HTTPS 同主机白名单校验（v1.11.0 新增，首版通用文字识别适配器）
+    VaultActivity.java        账号管家界面：锁屏验证、站点/账号列表与增删改、二次确认、FLAG_SECURE（v1.11.0 新增）
+    LoginAssistantController.java 登录助手状态机：检查登录态、退出确认、密码登录、核对结果、超时/取消/安全边界（v1.11.0 新增）
     ArchiveBatchUtil.java     压缩包批量导出文件名避让（_2、_3，绝不覆盖；v1.8.0 新增）
     FileNameGenerator.java    统一命名：清洗名称、_001 编号、自动加宽、扩展名推导
     DownloadController.java   相册任务调度、状态轮询、失败重试、恢复
@@ -154,13 +169,13 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 ```json
 {
-  "versionCode": 15,
-  "versionName": "1.10.0",
+  "versionCode": 16,
+  "versionName": "1.11.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.10.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.0.apk"
   ],
   "apkUrl": "……（兼容旧版，等于 apkUrls[0]）",
   "apkUrlFallback": "……（兼容旧版，等于 apkUrls[1]）",
@@ -199,8 +214,10 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 | `SYSTEM_ALERT_WINDOW`（v1.10.0） | 悬浮收图的悬浮球显示在其他应用上层；需用户在系统设置显式开启 |
 | `FOREGROUND_SERVICE` + `FOREGROUND_SERVICE_SPECIAL_USE`（v1.10.0） | 悬浮球前台服务与常驻通知（specialUse），保证切换浏览器时悬浮球不被回收 |
 | `POST_NOTIFICATIONS`（v1.10.0，Android 13+） | 显示悬浮收图前台服务常驻通知；未授权时仍可手动从面板收图 |
+| `USE_BIOMETRIC`（v1.11.0） | 账号管家与登录助手打开前的系统锁屏验证（普通权限，不弹运行时授权框；由系统 BiometricPrompt / 锁屏密码界面完成） |
 
 v1.10.0 新增的四项均为「悬浮收图」所需：不申请存储、相册、无障碍、截屏 / 录屏或后台定位权限；不自动扫描网页、不后台轮询剪贴板。
+v1.11.0 只新增普通权限 `USE_BIOMETRIC`：账号与密码使用系统 Keystore 加密保存在独立 `vault.db`，不申请存储 / 无障碍 / 截屏录屏 / 后台定位权限，不读取或导出浏览器 Cookie；`VaultActivity` 设为 `exported=false`，不向外部应用开放。
 v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运行权限：
 - v1.8.1 仅修复长列表滚动刷新问题，不新增权限、不改数据库、不改任何既有功能；
 - v1.8.0 只新增 manifest `<queries>`（声明两个漫藏包名，Android 11+ 包可见性用，不是权限），当时用于检测漫藏是否安装并提供「打开漫藏」引导（v1.9.0 已移除「打开漫藏」与读取应用列表授权逻辑，`<queries>` 保留用于查找漫藏 V2 追加入口）；相册另存走系统文件夹选择器（SAF）临时授权，复制原始 ZIP 字节，不申请存储权限；
@@ -208,6 +225,7 @@ v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运�
 
 ## 更新记录
 
+- **v1.11.0**：新增「账号管家」与内置浏览器「账号」登录助手。① 账号管家：独立 `vault.db` 按网站收录多个账号（备注 / 账号 / 密码），Android Keystore AES-256-GCM 加密（随机 IV、每字段 AAD 绑定站点 / 账号 / 字段），`FLAG_SECURE` 禁止截屏，每次进入与从后台返回都重新做系统锁屏验证（BiometricPrompt，旧系统回退 KeyguardManager），站点 / 账号增删改、编辑密码留空不改、不回显旧密码、同主机重复自动跳到已有站点、删除网站二次确认并级联删除账号；对话框同时禁止系统自动填充与 Google 密码管理器保存提示。② 登录助手：工具栏变为 5 键（新增「账号」），面板按当前主机显示收录状态与账号列表；点账号自动执行「未登录直接登录 / 已登录先滚动到底部退出再登录」，采用通用可见文字识别（底部「我 / 我的」、顶部「登录 / 立即登录」、「退出登录」、密码登录标签、账号框 / 密码框 / 登录按钮），支持页面确认弹层、JS `confirm` 退出确认与登录后点「我 / 我的」核对；仅 HTTPS 同主机自动填写，填表前与提交前复核 URL，不读 / 不导出 Cookie；验证码、未勾选协议、短信二次验证、账号密码错误、多候选 / 找不到入口均停下提示，手动确认与超时保护，状态条显示进度 / 取消 / 关闭；退出后若登录失败明确提示已退出。③ 不改 `download.db` / `browser.db` / 收图夹结构，不改变抓图、书签、浏览记录、下载、压缩包、漫藏与悬浮收图既有功能；新增普通权限 `USE_BIOMETRIC`。
 - **v1.10.0**：① **悬浮窗跨浏览器收图**：主界面工具栏新增「悬浮收图」，可见面板提供收图夹 N/500、开启 / 关闭悬浮窗、从剪贴板收图、打开收图夹、清空收图夹；蓝色 52dp 悬浮球可拖动吸附左右边缘并显示收图夹徽标，点击后打开独立任务收图页、读取一次剪贴板，`继续浏览` 回到原浏览器；支持多行地址、无扩展名、重定向、SVG、去重与 500 张上限，分类汇总已存在 / 不是图片 / 需要登录 / 网络失败；收图集复用选图页筛选、首尾连选、按宽度、排序、保存相册与打包 ZIP，默认名「图片」，不缩放不重新编码，取图不带 Referer；不自动扫描网页 / 不截屏录屏 / 不使用无障碍 / 不后台轮询剪贴板。② **追加章节总选书**：检测漫藏版本，3.6.0（versionCode 12）及以上默认发送 `SELECT_BOOK=true`（不带 `BOOK_TITLE`）直接打开漫藏「选择要追加的作品」页，搜索框为空、不预选、不新建作品；3.2.0～3.5.0 先提示升级，仅在用户明确选择后才回退输入书名；修复收图夹保存相册 / 打包 ZIP 沿用网页 Referer 与标题的问题；新增悬浮窗与通知前台服务权限，不改下载 / 浏览数据库结构。
 - **v1.9.0**：对接漫藏批量追加章节 V2 接口（漫藏 3.2.0+，`APPEND_CHAPTERS_V2`）——压缩包面板新增「追加章节」入口：未开多选=单选 1 个 ZIP 追加 1 话，开启多选=勾选多个 ZIP 按勾选顺序批量追加到同一本已有作品末尾（不合并，每个 ZIP 一话）；选中后输入目标漫画书名（必填、≤200 字符）直接拉起漫藏 `ExternalBatchAppendActivity` 预览并导入；以 `ClipData` 传递最多 200 个 `content://` Uri，话名取 ZIP 文件名去扩展名；按 `REQUEST_ID` 与状态/计数严格校验回执，区分已追加（新增话数/图片数/跳过重复话数）、章节已存在、取消及 invalid_input / busy / permission_denied / insufficient_space / failed / 结果未确认；「导入漫藏」保留 V1 单话（新建漫画 / 插入任意位置），多选时引导改用「追加章节」；移除 v1.8.0 多选导入漫藏导出文件夹、打开漫藏与读取应用列表授权逻辑；「导入相册」单/多选另存不变；不改数据库、不新增权限。
 - **v1.8.1**：修复内容较多时「我的压缩包」「浏览记录」「书签收藏」列表向下滑动会自动弹回顶部、无法滑到下方内容的问题——压缩包面板不再被每秒一次的后台状态刷新重复重载并强制拉回首位；三个列表统一改为滚动中暂停刷新、滚动停止后再补刷，数据完全未变时跳过重绘，刷新前后记录并恢复首个可见条目位置。不改数据库、不新增权限、不改变任何既有功能。
@@ -237,6 +255,8 @@ v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运�
 - [x] 修复长列表滑动回弹：「我的压缩包」「浏览记录」「书签收藏」滚动中暂停刷新、数据未变不重绘、刷新后保持可见位置（v1.8.1）
 - [x] 接入漫藏批量追加章节 V2：新增「追加章节」入口（单选=单章、多选=按勾选顺序批量追加到同一本已有作品），书名输入、ClipData 多 URI、REQUEST_ID 与回执严格校验，保留 V1 单话导入与多选导入相册（v1.9.0）
 - [x] 悬浮窗跨浏览器收图：悬浮球 + 收图面板 + 读一次剪贴板 + 收图夹（上限 500）+ 复用选图页保存相册 / 打包 ZIP；追加章节接入漫藏 3.6.0+ `SELECT_BOOK` 总选书模式（免输书名直接选书），旧版仅在明确选择后回退输入书名（v1.10.0）
+- [x] 账号管家 + 内置浏览器登录助手：独立加密 `vault.db`、系统锁屏验证、「账号」第 5 键与登录助手面板、通用文字识别账号切换、退出确认与登录核对、验证码 / 协议 / 错误 / 多候选安全停下（v1.11.0）
+- [ ] 账号适配器增强：更多站点专属「我的」页与登录表单结构、密码错误自动纠正前的手动确认、账号库导入导出（仅在用户明确授权下）
 - [ ] 外部软件接口：图片与 ZIP 的统一导出协议、图片 endpoint / 分享入口扩展（v1.5.0 已预留 ZIP 只读共享地址，v1.7.0 已接入漫藏 ZIP 导入）
 - [ ] 高清候选选择：`srcset` 尺寸/像素密度正确解析（含带逗号 URL）、同组多尺寸默认选最大、长按大图预览
 - [ ] 动态滚动（边滚边收集、三次稳定检测）、增量抓取、扫描结果分批返回

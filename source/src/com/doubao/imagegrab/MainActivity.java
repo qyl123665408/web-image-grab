@@ -46,6 +46,8 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.webkit.CookieManager;
 import android.webkit.DownloadListener;
+import android.webkit.JsResult;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -88,16 +90,17 @@ import java.util.Set;
 import java.util.UUID;
 
 /**
- * 主界面（v1.10.0）：内置浏览器（含浏览记录与书签收藏）+ 悬浮收图（跨浏览器剪贴板收图夹）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
+ * 主界面（v1.11.0）：内置浏览器（浏览记录/书签收藏/账号登录助手）+ 悬浮收图（跨浏览器剪贴板收图夹）+ 图片选择/首尾连选/按宽度分组 + 下载任务面板 + 软件内压缩包面板
  * （顶部「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口，默认单选；导入漫藏保持 V1 单话导入/新建/插入；
  * 追加章节调用漫藏 V2 批量追加接口，支持单章或按勾选顺序批量追加到已有作品末尾；v1.10.0 起优先走 SELECT_BOOK 总选书模式）。
  * 模块：ImageScanner / ThumbnailLoader / WidthGroupController / SelectionManager / FileNameGenerator /
  * DownloadController（相册下载 + 重试恢复）/ ZipExportController + ZipWriter（ZIP 打包：默认存软件内，可选系统另存）/
  * DownloadStore（SQLite 持久化）/ BrowserStore（浏览记录与书签）/ CollectStore（收图夹）/ FloatingBallService /
- * CollectActivity / ClipboardImageParser / ImageUrlValidator / ImageSaver / UpdateManager / MancangV1 / MancangV2 / ArchiveBatchUtil。
+ * CollectActivity / ClipboardImageParser / ImageUrlValidator / ImageSaver / UpdateManager / MancangV1 / MancangV2 / ArchiveBatchUtil /
+ * VaultStore / VaultCrypto / VaultAuth / VaultActivity / SiteAdapters / LoginAssistantController（账号管家与登录助手）。
  */
 public class MainActivity extends Activity implements ImageScanner.Listener,
-        DownloadController.Listener, UpdateManager.Listener {
+        DownloadController.Listener, UpdateManager.Listener, LoginAssistantController.Listener {
 
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
@@ -217,6 +220,24 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     private Button browserBookmarksBtn;
     private Button browserHistoryBtn;
     private Button browserCollectBtn;
+    private Button browserAccountBtn;
+
+    // 账号管家与浏览器「账号」插件（v1.11.0）
+    private VaultStore vaultStore;
+    private VaultAuth vaultAuth;
+    private LoginAssistantController loginAssistant;
+    private LinearLayout loginPanel;
+    private TextView loginPanelHostTv;
+    private TextView loginPanelStateTv;
+    private TextView loginPanelHintTv;
+    private LinearLayout loginAccountList;
+    private Button loginCollectBtn;
+    private LinearLayout loginStatusBar;
+    private TextView loginStatusTv;
+    private Button loginStatusActionBtn;
+    private boolean loginPanelUnlocked = false;
+    private boolean loginAuthPending = false;
+    private String loginPanelHost = "";
 
     // 悬浮收图面板与收图选择页（v1.10.0）
     private LinearLayout collectPanel;
@@ -373,7 +394,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         progressBar.setVisibility(View.GONE);
         root.addView(progressBar, new LinearLayout.LayoutParams(MATCH, dp(3)));
 
-        // ---------- 浏览器工具栏：收藏本页 / 书签 / 浏览记录 ----------
+        // ---------- 浏览器工具栏：收藏本页 / 书签 / 浏览记录 / 悬浮收图 / 账号（v1.11.0 五键紧凑布局） ----------
         LinearLayout browserNav = new LinearLayout(this);
         browserNav.setOrientation(LinearLayout.HORIZONTAL);
         browserNav.setGravity(Gravity.CENTER_VERTICAL);
@@ -381,55 +402,99 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         browserNav.setPadding(dp(6), dp(2), dp(6), dp(6));
 
         bookmarkToggleBtn = mkBtn("☆ 收藏本页");
-        bookmarkToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        bookmarkToggleBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        bookmarkToggleBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        bookmarkToggleBtn.setPadding(dp(1), dp(4), dp(1), dp(4));
         bookmarkToggleBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 toggleBookmarkCurrentPage();
             }
         });
-        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(0, dp(34), 1.4f);
-        toggleLp.rightMargin = dp(5);
+        LinearLayout.LayoutParams toggleLp = new LinearLayout.LayoutParams(0, dp(34), 1.3f);
+        toggleLp.rightMargin = dp(4);
         browserNav.addView(bookmarkToggleBtn, toggleLp);
 
         browserBookmarksBtn = mkBtn("书签");
-        browserBookmarksBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        browserBookmarksBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        browserBookmarksBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        browserBookmarksBtn.setPadding(dp(1), dp(4), dp(1), dp(4));
         browserBookmarksBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showBookmarksPanel();
             }
         });
-        LinearLayout.LayoutParams bmLp = new LinearLayout.LayoutParams(0, dp(34), 1f);
-        bmLp.rightMargin = dp(5);
+        LinearLayout.LayoutParams bmLp = new LinearLayout.LayoutParams(0, dp(34), 0.9f);
+        bmLp.rightMargin = dp(4);
         browserNav.addView(browserBookmarksBtn, bmLp);
 
         browserHistoryBtn = mkBtn("浏览记录");
-        browserHistoryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        browserHistoryBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        browserHistoryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        browserHistoryBtn.setPadding(dp(1), dp(4), dp(1), dp(4));
         browserHistoryBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showHistoryPanel();
             }
         });
-        browserNav.addView(browserHistoryBtn, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        LinearLayout.LayoutParams hiLp = new LinearLayout.LayoutParams(0, dp(34), 0.9f);
+        hiLp.rightMargin = dp(4);
+        browserNav.addView(browserHistoryBtn, hiLp);
 
         browserCollectBtn = mkBtn("悬浮收图");
-        browserCollectBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        browserCollectBtn.setPadding(dp(2), dp(4), dp(2), dp(4));
+        browserCollectBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        browserCollectBtn.setPadding(dp(1), dp(4), dp(1), dp(4));
         browserCollectBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 showCollectPanel();
             }
         });
-        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, dp(34), 1.15f);
-        colLp.leftMargin = dp(5);
+        LinearLayout.LayoutParams colLp = new LinearLayout.LayoutParams(0, dp(34), 1.05f);
+        colLp.rightMargin = dp(4);
         browserNav.addView(browserCollectBtn, colLp);
+
+        browserAccountBtn = mkBtn("账号");
+        browserAccountBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        browserAccountBtn.setPadding(dp(1), dp(4), dp(1), dp(4));
+        browserAccountBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                onAccountToolbarClick();
+            }
+        });
+        LinearLayout.LayoutParams accLp = new LinearLayout.LayoutParams(0, dp(34), 0.72f);
+        browserNav.addView(browserAccountBtn, accLp);
         root.addView(browserNav, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        // ---------- 账号切换状态条（页面顶部，带取消/关闭） ----------
+        loginStatusBar = new LinearLayout(this);
+        loginStatusBar.setOrientation(LinearLayout.HORIZONTAL);
+        loginStatusBar.setGravity(Gravity.CENTER_VERTICAL);
+        loginStatusBar.setBackgroundColor(0xFF161B22);
+        loginStatusBar.setPadding(dp(10), dp(5), dp(6), dp(5));
+        loginStatusBar.setVisibility(View.GONE);
+        loginStatusTv = new TextView(this);
+        loginStatusTv.setTextColor(0xFFEAEAEA);
+        loginStatusTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        loginStatusTv.setLineSpacing(0, 1.1f);
+        loginStatusBar.addView(loginStatusTv, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        loginStatusActionBtn = mkBtn("取消");
+        loginStatusActionBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        loginStatusActionBtn.setPadding(dp(6), 0, dp(6), 0);
+        loginStatusActionBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                if (loginAssistant != null && loginAssistant.isRunning()) {
+                    loginAssistant.cancel();
+                } else {
+                    loginStatusBar.setVisibility(View.GONE);
+                }
+            }
+        });
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(WRAP, dp(28));
+        actLp.leftMargin = dp(6);
+        loginStatusBar.addView(loginStatusActionBtn, actLp);
+        root.addView(loginStatusBar, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         // ---------- 中间区域：WebView + 下载任务面板 + 图片选择面板 ----------
         FrameLayout container = new FrameLayout(this);
@@ -466,6 +531,21 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     if (thumbs != null) thumbs.setReferer(url);
                     updateBookmarkUi();
                 }
+                if (loginAssistant != null) loginAssistant.onPageStarted(url);
+                if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE
+                        && loginAssistant != null && !loginAssistant.isRunning()) {
+                    String newHost = VaultStore.hostFromWebUrl(url);
+                    if (newHost == null || !newHost.equals(loginPanelHost)) {
+                        loginPanelUnlocked = false;
+                        loginPanelHost = newHost == null ? "" : newHost;
+                    }
+                    mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE) refreshLoginPanelUi();
+                        }
+                    }, 250);
+                }
             }
 
             @Override
@@ -482,10 +562,28 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
                     recordBrowserVisit(url);
                     updateBookmarkUi();
                 }
+                if (loginAssistant != null) loginAssistant.onPageFinished(url);
+                if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE
+                        && loginAssistant != null && !loginAssistant.isRunning()) {
+                    mainHandler.postDelayed(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE) refreshLoginPanelUi();
+                        }
+                    }, 250);
+                }
             }
         });
 
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onJsConfirm(WebView view, String url, String message, JsResult result) {
+                if (loginAssistant != null && loginAssistant.onJsConfirm(message)) {
+                    result.confirm();
+                    return true;
+                }
+                return super.onJsConfirm(view, url, message, result);
+            }
             @Override
             public void onProgressChanged(WebView view, int newProgress) {
                 if (newProgress >= 100) {
@@ -533,6 +631,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         buildDownloadPanel(container);
         buildPickerPanel(container);
         buildBrowserPanels(container);
+        buildLoginPanel(container);
         buildArchivePanel(container);
         buildCollectPanel(container);
         buildWidthPanel(container);
@@ -627,6 +726,10 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
         browserStore = new BrowserStore(this);
         collectStore = new CollectStore(this);
+        vaultStore = new VaultStore(this);
+        vaultAuth = new VaultAuth(this);
+        loginAssistant = new LoginAssistantController(this, webView, vaultStore);
+        loginAssistant.setListener(this);
 
         if (Build.VERSION.SDK_INT < 29
                 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
@@ -2956,6 +3059,391 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
         bookmarkListBusy = false;
         historyReloadPending = false;
         bookmarkReloadPending = false;
+        hideLoginPanelInternal();
+    }
+
+    // ==================== 登录助手面板与账号插件（v1.11.0） ====================
+
+    private void buildLoginPanel(FrameLayout container) {
+        loginPanel = new LinearLayout(this);
+        loginPanel.setOrientation(LinearLayout.VERTICAL);
+        loginPanel.setBackgroundColor(0xF2151517);
+        loginPanel.setVisibility(View.GONE);
+        loginPanel.setClickable(true);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(Color.parseColor("#1C1C1E"));
+        header.setPadding(dp(12), dp(8), dp(8), dp(8));
+
+        TextView title = new TextView(this);
+        title.setText("登录助手");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        title.getPaint().setFakeBoldText(true);
+        header.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
+
+        Button manageBtn = mkBtn("管理账号");
+        manageBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        manageBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openVaultManager(false);
+            }
+        });
+        addHeaderBtn(header, manageBtn);
+
+        Button closeBtn = mkBtn("关闭");
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        closeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                hideLoginPanelInternal();
+            }
+        });
+        addHeaderBtn(header, closeBtn);
+        loginPanel.addView(header, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(14), dp(16), dp(18));
+
+        loginPanelHostTv = new TextView(this);
+        loginPanelHostTv.setTextColor(Color.WHITE);
+        loginPanelHostTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        loginPanelHostTv.getPaint().setFakeBoldText(true);
+        body.addView(loginPanelHostTv, new LinearLayout.LayoutParams(MATCH, WRAP));
+
+        loginPanelStateTv = new TextView(this);
+        loginPanelStateTv.setTextColor(0xFFB8B8BD);
+        loginPanelStateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        loginPanelStateTv.setLineSpacing(0, 1.2f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        slp.topMargin = dp(8);
+        body.addView(loginPanelStateTv, slp);
+
+        loginCollectBtn = mkBtn("收录当前网站");
+        loginCollectBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        loginCollectBtn.setAllCaps(false);
+        loginCollectBtn.setPadding(dp(10), dp(10), dp(10), dp(10));
+        styleCollectActionButton(loginCollectBtn, true);
+        loginCollectBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openVaultManager(true);
+            }
+        });
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        clp.topMargin = dp(12);
+        body.addView(loginCollectBtn, clp);
+
+        loginAccountList = new LinearLayout(this);
+        loginAccountList.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams allp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        allp.topMargin = dp(10);
+        body.addView(loginAccountList, allp);
+
+        loginPanelHintTv = new TextView(this);
+        loginPanelHintTv.setTextColor(0xFF9A9AA0);
+        loginPanelHintTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        loginPanelHintTv.setLineSpacing(0, 1.2f);
+        loginPanelHintTv.setText("提示：若当前已登录，会先退出并切换到你点的账号。\n"
+                + "· 账号插件只在内置浏览器中生效，只对 HTTPS 且主机一致的页面自动填写；不会读取或导出 Cookie。\n"
+                + "· 采用通用文字识别（底部「我 / 我的」、顶部「登录 / 立即登录」、「退出登录」、密码登录表单）；找不到或候选不唯一、出现验证码/协议确认时会停下并提示，需要你手动完成。\n"
+                + "· 自动切换只执行一次，不自动重试；已保存图片、ZIP、下载任务不受影响。");
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(MATCH, WRAP);
+        hlp.topMargin = dp(14);
+        body.addView(loginPanelHintTv, hlp);
+
+        sv.addView(body, new ScrollView.LayoutParams(MATCH, WRAP));
+        loginPanel.addView(sv, new LinearLayout.LayoutParams(MATCH, 0, 1f));
+        container.addView(loginPanel, new FrameLayout.LayoutParams(MATCH, MATCH));
+    }
+
+    private void hideLoginPanelInternal() {
+        if (loginAuthPending && vaultAuth != null) {
+            vaultAuth.cancelPending();
+        }
+        loginAuthPending = false;
+        loginPanelUnlocked = false;
+        if (loginPanel != null) loginPanel.setVisibility(View.GONE);
+    }
+
+    private String currentPageUrl() {
+        String u = webView == null ? null : webView.getUrl();
+        if (u == null || u.isEmpty() || "about:blank".equals(u)) u = currentRef;
+        return u == null ? "" : u;
+    }
+
+    private void onAccountToolbarClick() {
+        if (loginAssistant != null && loginAssistant.isRunning()) {
+            toast("账号切换正在进行中，请稍候");
+            return;
+        }
+        hideKeyboard();
+        String url = currentPageUrl();
+        String host = VaultStore.hostFromWebUrl(url);
+        VaultStore.Site site = null;
+        if (host != null && vaultStore != null) {
+            try {
+                site = vaultStore.findSiteByHost(host);
+            } catch (VaultStore.VaultException e) {
+                toast(e.getMessage());
+                return;
+            }
+        }
+        boolean adaptedHttps = VaultStore.isHttpsUrl(url) && site != null
+                && SiteAdapters.isSupported(site.host);
+        if (adaptedHttps) {
+            if (loginPanelUnlocked && loginPanel != null && loginPanel.getVisibility() == View.VISIBLE) {
+                showLoginPanel(true);
+            } else {
+                requestLoginPanelAuth("验证身份", "打开登录助手");
+            }
+        } else {
+            showLoginPanel(false);
+        }
+    }
+
+    private void requestLoginPanelAuth(String title, String subtitle) {
+        if (loginAuthPending) return;
+        if (!VaultAuth.isDeviceSecure(this)) {
+            showNoLockGuide();
+            return;
+        }
+        loginAuthPending = true;
+        loginPanelUnlocked = false;
+        if (loginPanel != null) loginPanel.setVisibility(View.GONE);
+        vaultAuth.authenticate(title, subtitle, new VaultAuth.Callback() {
+            @Override
+            public void onSuccess() {
+                loginAuthPending = false;
+                if (isFinishing() || isDestroyed()) return;
+                loginPanelUnlocked = true;
+                showLoginPanel(true);
+            }
+
+            @Override
+            public void onCancel() {
+                loginAuthPending = false;
+                loginPanelUnlocked = false;
+                if (loginPanel != null) loginPanel.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void onFailed(String message) {
+                loginAuthPending = false;
+                loginPanelUnlocked = false;
+                toast(message);
+            }
+
+            @Override
+            public void onNoLock() {
+                loginAuthPending = false;
+                loginPanelUnlocked = false;
+                showNoLockGuide();
+            }
+        });
+    }
+
+    private void showNoLockGuide() {
+        new AlertDialog.Builder(this)
+                .setTitle("需要先设置安全锁屏")
+                .setMessage("登录助手会使用账号管家里的网站密码，必须先用系统锁屏（密码、图案、PIN 或指纹）保护。\n\n"
+                        + "请先到系统设置里设置安全锁屏，再回来使用「账号」插件和账号管家。")
+                .setPositiveButton("去设置", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        try {
+                            startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                        } catch (Throwable t) {
+                            try {
+                                startActivity(new Intent(Settings.ACTION_SETTINGS));
+                            } catch (Throwable ignored) {
+                            }
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /** 只有系统验证通过（或无需读账号的未收录/未适配页面）才调用；hideBrowserPanels 等会先隐藏旧面板。 */
+    private void showLoginPanel(boolean unlocked) {
+        hideKeyboard();
+        closePicker();
+        dlPanel.setVisibility(View.GONE);
+        hideBrowserPanels();
+        hideArchivePanel();
+        hideCollectPanel();
+        if (loginPanel == null) return;
+        // 打开登录助手时收掉上一次切换留下的状态条，避免旧提示占位/误导
+        if (loginAssistant != null && !loginAssistant.isRunning() && loginStatusBar != null) {
+            loginStatusBar.setVisibility(View.GONE);
+        }
+        loginPanelUnlocked = unlocked;
+        loginPanel.setVisibility(View.VISIBLE);
+        refreshLoginPanelUi();
+    }
+
+    private void refreshLoginPanelUi() {
+        if (loginPanel == null || loginPanel.getVisibility() != View.VISIBLE) return;
+        if (loginAccountList == null || loginPanelStateTv == null || loginPanelHostTv == null) return;
+        loginAccountList.removeAllViews();
+        loginCollectBtn.setVisibility(View.GONE);
+        String url = currentPageUrl();
+        String host = VaultStore.hostFromWebUrl(url);
+        loginPanelHost = host == null ? "" : host;
+        if (host == null) {
+            loginPanelHostTv.setText("当前页面不是网页");
+            loginPanelStateTv.setText("请先在内置浏览器打开一个网页（http / https），再使用「账号」。");
+            return;
+        }
+        VaultStore.Site site;
+        try {
+            site = vaultStore.findSiteByHost(host);
+        } catch (VaultStore.VaultException e) {
+            loginPanelHostTv.setText("当前网站：" + host);
+            loginPanelStateTv.setText(e.getMessage());
+            return;
+        }
+        boolean https = VaultStore.isHttpsUrl(url);
+        if (!https) {
+            loginPanelHostTv.setText("当前网站：" + host);
+            if (site != null) {
+                loginPanelStateTv.setText("当前是 HTTP 页面，不能自动填写账号。\n请先在地址栏打开该网站的 HTTPS 页面（https://" + host + "），再选择账号。");
+            } else {
+                loginPanelStateTv.setText("当前是 HTTP 页面，尚未收录这个网站。\n自动登录只支持 HTTPS 页面；可先收录网站并到账号管家录入账号。");
+                loginCollectBtn.setVisibility(View.VISIBLE);
+            }
+            return;
+        }
+        if (site == null) {
+            loginPanelHostTv.setText("当前网站：" + host);
+            loginPanelStateTv.setText("未收录这个网站。\n可先「收录当前网站」并到账号管家添加账号；未收录时不会读取页面账号信息，也不会自动填表。");
+            loginCollectBtn.setVisibility(View.VISIBLE);
+            return;
+        }
+        loginPanelHostTv.setText("当前网站：" + host + "（" + site.name + "）");
+        if (!SiteAdapters.isSupported(site.host)) {
+            loginPanelStateTv.setText("已收录，本版本暂不支持自动登录。\n仍可点右上角「管理账号」管理这个网站的账号。");
+            return;
+        }
+        if (!loginPanelUnlocked) {
+            loginPanelStateTv.setText("需要先完成系统锁屏验证，才能显示这个网站的账号列表。");
+            if (!loginAuthPending) {
+                mainHandler.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE && !loginPanelUnlocked && !loginAuthPending) {
+                            requestLoginPanelAuth("验证身份", "打开登录助手");
+                        }
+                    }
+                });
+            }
+            return;
+        }
+        List<VaultStore.Account> accounts;
+        try {
+            accounts = vaultStore.listAccounts(site.id);
+        } catch (VaultStore.VaultException e) {
+            loginPanelStateTv.setText(e.getMessage());
+            return;
+        }
+        final VaultStore.Site fSite = site;
+        if (accounts.isEmpty()) {
+            loginPanelStateTv.setText("这个网站还没有账号。\n请点右上角「管理账号」添加账号和密码。");
+            return;
+        }
+        loginPanelStateTv.setText("选择一个账号：\n若当前已登录，会先退出并切换到你点的账号。");
+        for (final VaultStore.Account a : accounts) {
+            Button row = mkBtn((a.label == null || a.label.isEmpty() ? "账号" : a.label)
+                    + "    " + (a.decryptFailed ? "无法解密，请到账号管家重录" : a.account));
+            row.setAllCaps(false);
+            row.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            row.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            row.setPadding(dp(12), dp(10), dp(12), dp(10));
+            row.setEnabled(!a.decryptFailed);
+            row.setAlpha(a.decryptFailed ? 0.55f : 1f);
+            row.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    startAccountSwitch(fSite, a);
+                }
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, WRAP);
+            lp.topMargin = dp(8);
+            loginAccountList.addView(row, lp);
+        }
+    }
+
+    private void openVaultManager(boolean prefill) {
+        Intent i = new Intent(this, VaultActivity.class);
+        if (prefill) {
+            String url = currentPageUrl();
+            if (!VaultStore.isHttpsUrl(url) && VaultStore.hostFromWebUrl(url) == null) {
+                toast("请先打开一个 http / https 网页");
+                return;
+            }
+            String title = "";
+            try {
+                title = webView != null && webView.getTitle() != null ? webView.getTitle().trim() : "";
+            } catch (Throwable ignored) {
+            }
+            if (title.isEmpty()) title = VaultStore.hostFromWebUrl(url);
+            if (title != null && title.length() > VaultStore.MAX_SITE_NAME) {
+                title = title.substring(0, VaultStore.MAX_SITE_NAME);
+            }
+            i.putExtra(VaultActivity.EXTRA_PREFILL_URL, url);
+            i.putExtra(VaultActivity.EXTRA_PREFILL_NAME, title == null ? "" : title);
+        }
+        hideLoginPanelInternal();
+        try {
+            startActivity(i);
+        } catch (Throwable t) {
+            toast("无法打开账号管家：" + t.getClass().getSimpleName());
+        }
+    }
+
+    private void startAccountSwitch(VaultStore.Site site, VaultStore.Account account) {
+        if (loginAssistant == null) return;
+        if (loginAssistant.isRunning()) {
+            toast("账号切换正在进行中，请稍候");
+            return;
+        }
+        hideKeyboard();
+        hideLoginPanelInternal();
+        hideBrowserPanels();
+        closePicker();
+        dlPanel.setVisibility(View.GONE);
+        hideArchivePanel();
+        hideCollectPanel();
+        stopScroll();
+        if (scanner != null && scanner.isScanning()) scanner.cancel();
+        if (loginStatusBar != null) {
+            loginStatusBar.setVisibility(View.VISIBLE);
+            loginStatusTv.setText("正在准备切换账号…");
+            loginStatusActionBtn.setText("取消");
+        }
+        loginAssistant.start(site, account);
+    }
+
+    @Override
+    public void onLoginStatusChanged(String message, boolean running) {
+        if (loginStatusBar == null) return;
+        loginStatusBar.setVisibility(View.VISIBLE);
+        loginStatusTv.setText(message);
+        loginStatusActionBtn.setText(running ? "取消" : "关闭");
+    }
+
+    @Override
+    public void onLoginFinished(boolean success, String message) {
+        if (loginStatusBar == null) return;
+        loginStatusBar.setVisibility(View.VISIBLE);
+        loginStatusTv.setText(message);
+        loginStatusActionBtn.setText("关闭");
     }
 
     private void showBookmarksPanel() {
@@ -5166,6 +5654,7 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (vaultAuth != null) vaultAuth.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_OVERLAY_PERM) {
             awaitingOverlayGrant = false;
             if (Settings.canDrawOverlays(this)) {
@@ -5921,6 +6410,15 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
 
     @Override
     public void onBackPressed() {
+        // v1.11.0 返回键优先级：切换中先取消切换 → 登录助手面板 → 选图/下载/书签/记录/收图/压缩包
+        if (loginAssistant != null && loginAssistant.isRunning()) {
+            loginAssistant.cancel();
+            return;
+        }
+        if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE) {
+            hideLoginPanelInternal();
+            return;
+        }
         if (pickerPanel.getVisibility() == View.VISIBLE) {
             if (widthPanel != null && widthPanel.getVisibility() == View.VISIBLE) {
                 hideWidthPanel();
@@ -6008,11 +6506,23 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             syncFloatingState();
         }
         if (collectPanel != null && collectPanel.getVisibility() == View.VISIBLE) refreshCollectPanelUi();
+        if (loginPanel != null && loginPanel.getVisibility() == View.VISIBLE
+                && !loginPanelUnlocked && !loginAuthPending
+                && loginAssistant != null && !loginAssistant.isRunning()) {
+            refreshLoginPanelUi();
+        }
     }
 
     @Override
     protected void onPause() {
         super.onPause();
+        // v1.11.0：离开前台即停止进行中的自动切换，并让登录助手账号列表失效，下次重新系统验证
+        if (loginAssistant != null && loginAssistant.isRunning()) {
+            loginAssistant.cancel();
+        }
+        if (!loginAuthPending) {
+            loginPanelUnlocked = false;
+        }
         saveSelectionState();
         if (controller != null) controller.detach();
         if (webView != null) webView.onPause();
@@ -6028,6 +6538,12 @@ public class MainActivity extends Activity implements ImageScanner.Listener,
             widthController.reset(null);
         }
         if (scanner != null) scanner.cancel();
+        if (loginAssistant != null) loginAssistant.cancel();
+        if (vaultAuth != null) vaultAuth.cancelPending();
+        if (vaultStore != null) {
+            vaultStore.close();
+            vaultStore = null;
+        }
         if (thumbs != null) thumbs.shutdown();
         if (controller != null) controller.shutdown();
         if (browserStore != null) browserStore.close();

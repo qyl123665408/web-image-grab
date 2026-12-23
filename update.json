@@ -1,14 +1,14 @@
 {
-  "versionCode": 15,
-  "versionName": "1.10.0",
+  "versionCode": 16,
+  "versionName": "1.11.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.10.0.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.11.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.10.0.apk",
-  "apkSha256": "1e0e59a04f4784d320bedb97766116bd301c7707796424430d69dff12ca88060",
-  "notes": "v1.10.0 悬浮窗跨浏览器收图 + 漫藏总选书追加章节：\n1. 新工具栏「悬浮收图」：开启悬浮球后，在其他浏览器长按复制图片地址，点悬浮球（或面板按钮）读取一次剪贴板即可收进软件内「收图夹」（最多 500 张，不自动扫描网页/不截屏录屏/不用无障碍/不后台轮询剪贴板）；收图夹复用选图页的筛选、首尾连选、按宽度、排序、保存相册与打包 ZIP，取图不伪造 Referer\n2. 压缩包「追加章节」接入漫藏 3.6.0+ 总选书模式（SELECT_BOOK=true）：不用输入书名，直接进入漫藏「选择要追加的作品」页选择已有作品；单章与多选批量按勾选顺序追加保持不变，旧版漫藏仅在明确选择后回退输入书名\n3. 修复收图夹保存相册/打包 ZIP 误带网页 Referer 与标题的问题；新增悬浮窗、前台服务与通知权限，直接覆盖安装"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.11.0.apk",
+  "apkSha256": "e35329b931bd33140d839bff3ecd97de05b55fd762436e0f4decb3e2d6938f1c",
+  "notes": "v1.11.0 账号管家 + 内置浏览器登录助手：\n1. 工具栏第 5 键「账号」：独立加密账号库（Android Keystore AES-256-GCM、独立 vault.db、禁止截屏），打开与回前台需系统锁屏验证，按网站保存多个账号（增删改、编辑密码留空不改）\n2. 选账号后自动切换：未登录直接登录，已登录先退出再登录；通用可见文字识别（不依赖特定站点），自动处理「密码登录」切换、模态确认与网页 confirm 退出确认\n3. 安全停下：仅 HTTPS 同主机自动填写，不读取/导出 Cookie；遇到验证码、未勾选协议、短信二次验证、密码错误、多个候选或入口变化会停止并说明原因；不改变原有抓图、下载、压缩包、漫藏与悬浮收图功能"
 }
