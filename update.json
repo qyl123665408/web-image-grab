@@ -1,14 +1,14 @@
 {
-  "versionCode": 21,
-  "versionName": "1.12.2",
+  "versionCode": 22,
+  "versionName": "1.13.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.2.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.13.0.apk"
   ],
-  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-  "apkSha256": "b6a0d1e50f21b906dafa554fb5ce5affef523273e7f324b4525dc23863762925",
-  "notes": "v1.12.2 修复登录助手在 uni-app 等自定义标签网页上识别不到「退出登录 / 登录」的问题：\n1. 「我的」页退出登录就在眼前，却一直提示「正在等待页面加载退出登录 / 切换账号入口…」：旧逻辑只扫描 a/button/div/span 等标准标签，uni-app 常见的 <uni-view>、<uni-text>、<uni-button>、Vant 等自定义标签全部漏掉。现在改为遍历页面所有文本节点识别文字，不依赖标签名，并把命中的文字提升到 <uni-button> / .btn 等真正可点击的按钮\n2. 登录页找得到账号密码框，却报「没有找到登录按钮」：登录按钮同样支持自定义标签；如果页面顶部还有「登录」入口，会先排除位于密码框上方的入口，避免误点顶部入口导致页面刷新；按钮在折叠下方时也能定位并滚动后点击\n3. 退出确认弹层（含自定义 uni-modal）的确认按钮识别同步支持自定义标签\n4. 账号、密码框识别逻辑保持不变，兼容 uni-app 把占位文字放在单独占位层的结构\n真机（平板）仿 uni-app 页面验收：未登录首页→登录 alpha、alpha→退出登录→自定义确认弹层→登录页→beta 全流程成功\n直接覆盖安装即可，不改数据库与权限"
+  "apkUrl": "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+  "apkUrlFallback": "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+  "apkSha256": "c95a5ffa44c7db4c691c8382c38f6be61396d88c9fdf49a895066f84c6c3e662",
+  "notes": "v1.13.0 接入漫藏一键定位导入接口 V3，压缩包面板新增「定位导入」入口：\n1. 批量导入时可进入漫藏直接挑选已有漫画作为目标作品，不需要在抓图软件里输入书名；只定位已有作品、不新建作品\n2. 漫藏按每个 ZIP 文件名里的话号（如 第05话.zip / 008.zip）在所选作品中找空位插入，不覆盖已有章节、不顺延已有章节序号\n3. 需要漫藏 3.51（versionCode 13）或更新版本（V3 SELECT_BOOK 总选书）；未开启多选时先选 1 个压缩包，开启多选后可按勾选顺序一次发送多个压缩包（最多 200 个，不合并压缩包）\n4. 原有「追加章节」继续保留：调用 V2 接口追加到已有作品末尾，同样在漫藏内选书免输书名；「导入漫藏」仍为 V1 单话导入 / 新建 / 任意插入\n5. 导入结果按漫藏回执提示新增话数、图片数、跳过重复章节与失败原因；漫藏版本过低时说明原因并可一键改用「追加章节」\n直接覆盖安装即可，不改数据库与权限"
 }

@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.doubao.imagegrab"
-    android:versionCode="21"
-    android:versionName="1.12.2">
+    android:versionCode="22"
+    android:versionName="1.13.0">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
 
@@ -16,7 +16,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- v1.11.1 起账号管家与登录助手不再要求系统锁屏/生物识别验证，已移除 USE_BIOMETRIC -->
 
-    <!-- Android 11+ 包可见性：用于解析漫藏正式版 / 调试版的显式导入组件（V1 ExternalImportActivity、V2 ExternalBatchAppendActivity） -->
+    <!-- Android 11+ 包可见性：用于解析漫藏正式版 / 调试版的显式导入组件（V1 ExternalImportActivity、V2 ExternalBatchAppendActivity、V3 ExternalOneClickImportActivity） -->
     <queries>
         <package android:name="com.mancang.shelf" />
         <package android:name="com.mancang.shelf.debug" />

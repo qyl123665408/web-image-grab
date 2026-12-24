@@ -1,17 +1,17 @@
 # 网页抓图（WebImageGrab）
 
-安卓手机 / 安卓平板上的网页图片批量抓取工具：内置浏览器打开网页，一键列出本页所有图片，自由排序、批量勾选、自定义命名，再按需「批量保存到相册」或「打包 ZIP」（默认先存软件内，也可选直接保存到相册/系统）。**v1.12.2 修复 uni-app 等自定义标签网页识别不到「退出登录 / 登录」的问题**：①「我的」页退出登录就在眼前却一直等待，是因为旧逻辑只扫描 a/button/div/span 等标准标签，uni-app 常见的 `<uni-view>`、`<uni-text>`、`<uni-button>`、Vant 等自定义标签全被漏掉；现在改为遍历页面所有文本节点识别文字，不依赖标签名，并把命中的文字提升到 `<uni-button>` / `.btn` 等真正可点击的按钮。② 登录页找到账号密码框却报「没有找到登录按钮」：登录按钮同样支持自定义标签，且会先排除位于密码框上方的页头「登录」入口，避免误点后刷新页面；按钮在折叠下方时也能定位并滚动点击；自定义 `uni-modal` 等确认弹层的「确定」按钮同步支持。**v1.12.1 修复真实站点三类登录识别问题**：①「我的」页异步渲染时，空结果不再立即失败，最多等待重试 16 次（约 10 秒）并提示「正在等待页面加载退出登录 / 切换账号入口…」；弹层判定不再把 class 含 dialog/alert/sheet 字样的整页容器误当弹层过滤页面入口。② 停在「系统设置」等二级页启动切换时，初始检查无结果会自动返回同站上一页（最多 2 次）再继续。③ 登录页「没有唯一确定登录按钮」：优先当前屏幕内按钮，过滤被 overflow 裁剪、排在屏幕外或被遮挡的隐藏表单按钮，扩展「登入 / 确认登录 / 登录帐号」等文字，失败提示区分找不到与多个候选。**v1.12.0 提前适配常见退出 / 切换账号路径**：我的页没有直接退出入口时，先滚动到底一次，再按「切换账号 / 更换账号 / 登录其他账号 / 添加账号」→「账号与安全 / 账号管理 / 安全中心」→「系统设置 / 设置」分层导航，最多 4 层；兼容 DOM 确认弹层与原生 JS confirm（退出当前账号 / 更换账号 / 切换账号）；只点安全白名单文字，**绝不点注销账号、删除账号、解绑手机、修改密码、退出应用**；默认短信登录支持更多「密码登录 / 使用密码登录 / 用户名登录」切换标签。**v1.11.2 修复登录助手账号框识别**：账号框支持输入框旁的自定义占位文字（如「请输入账号 / 手机号」），优先当前屏幕内、与密码框同一表单 / 字段组且紧邻密码框上方的输入框；页面同时渲染「账号登录 / 手机登录」两套表单时忽略屏幕外隐藏表单与隐藏验证码；登录按钮优先密码框下方同一列，避免误点页头「登录」入口；登录后表单消失且页面不再出现「请登录」即可确认成功。**v1.11.1 修复账号管家输入框弹出系统保存密码与反复人脸/指纹验证问题**：账号管家与登录助手取消全部系统锁屏 / 生物识别验证（打开即用），输入框彻底退出系统自动填充，不再弹出手机里其他应用保存的账号密码，选择后也不会再触发验证导致对话框被关闭。**v1.11.0 新增「账号管家」与内置浏览器「账号」登录助手**：在独立「账号管家」里按网站收录并保存多个账号密码（独立 `vault.db`，Android Keystore AES-256-GCM 加密，窗口禁止截屏）；内置浏览器工具栏新增「账号」第 5 键，按站点显示账号列表，选一个账号即可完成「未登录直接登录 / 已登录先退出再登录」；首版适配器采用**通用文字识别**（底部「我 / 我的」、顶部「登录 / 立即登录」、「退出登录」、密码登录表单），仅对 HTTPS 且同主机页面自动填写，不读取 / 导出 Cookie，遇到验证码、未勾选协议、多个候选或找不到入口会停下提示，不绕过验证不重试。**v1.10.0 新增「悬浮收图」**：在系统其他浏览器里长按复制图片地址，点悬浮球（或收图面板按钮）读取一次剪贴板，把图片收进软件内「收图夹」（最多 500 张），再复用选图页的筛选、首尾连选、按宽度、排序、保存到相册与打包 ZIP；只在点击时读取、不自动扫描网页 / 不截屏录屏 / 不使用无障碍 / 不后台轮询剪贴板。软件内压缩包面板提供「多选 / 导入漫藏 / 追加章节 / 导入相册」四个入口：默认单选可把单个 ZIP 送入漫藏 V1 单话导入（可新建漫画或插入任意位置）；「追加章节」在漫藏 3.6.0+ 默认直接拉起漫藏「选择要追加的作品」页（总选书模式 `SELECT_BOOK`，不用输入书名），用户点选已有作品后追加到末尾，开启多选后按勾选顺序把多个 ZIP 批量追加为多话（不合并压缩包）；旧版漫藏仅在用户明确选择后回退到输入书名方式。多选「导入相册」可把多个 ZIP 一次另存到所选文件夹。纯本地运行，不上传任何数据；零第三方依赖，只用了 Android 框架自带 API。
+安卓手机 / 安卓平板上的网页图片批量抓取工具：内置浏览器打开网页，一键列出本页所有图片，自由排序、批量勾选、自定义命名，再按需「批量保存到相册」或「打包 ZIP」（默认先存软件内，也可选直接保存到相册/系统）。**v1.13.0 接入漫藏一键定位导入接口 V3，压缩包面板新增「定位导入」入口**：在漫藏 3.51（versionCode 13）及以上，单选或开启多选后点「定位导入」，会直接拉起漫藏「选择要一键定位导入的已有作品」页——**在漫藏里挑选目标漫画，不用在抓图软件里输入书名**；漫藏按每个 ZIP 文件名里的话号（如 `第05话.zip`、`008.zip`）在所选作品中找空位插入，不新建作品、不覆盖已有章节、不顺延已有章节序号；一次最多 200 个独立 ZIP（不合并压缩包），预览确认后由漫藏回执提示新增话数、图片数与跳过重复章节。原有「追加章节」（V2，追加到已有作品末尾）与「导入漫藏」（V1，单话新建 / 任意插入）均保留，前两者在漫藏内选书都无需输入书名。**v1.12.2 修复 uni-app 等自定义标签网页识别不到「退出登录 / 登录」的问题**：①「我的」页退出登录就在眼前却一直等待，是因为旧逻辑只扫描 a/button/div/span 等标准标签，uni-app 常见的 `<uni-view>`、`<uni-text>`、`<uni-button>`、Vant 等自定义标签全被漏掉；现在改为遍历页面所有文本节点识别文字，不依赖标签名，并把命中的文字提升到 `<uni-button>` / `.btn` 等真正可点击的按钮。② 登录页找到账号密码框却报「没有找到登录按钮」：登录按钮同样支持自定义标签，且会先排除位于密码框上方的页头「登录」入口，避免误点后刷新页面；按钮在折叠下方时也能定位并滚动点击；自定义 `uni-modal` 等确认弹层的「确定」按钮同步支持。**v1.12.1 修复真实站点三类登录识别问题**：①「我的」页异步渲染时，空结果不再立即失败，最多等待重试 16 次（约 10 秒）并提示「正在等待页面加载退出登录 / 切换账号入口…」；弹层判定不再把 class 含 dialog/alert/sheet 字样的整页容器误当弹层过滤页面入口。② 停在「系统设置」等二级页启动切换时，初始检查无结果会自动返回同站上一页（最多 2 次）再继续。③ 登录页「没有唯一确定登录按钮」：优先当前屏幕内按钮，过滤被 overflow 裁剪、排在屏幕外或被遮挡的隐藏表单按钮，扩展「登入 / 确认登录 / 登录帐号」等文字，失败提示区分找不到与多个候选。**v1.12.0 提前适配常见退出 / 切换账号路径**：我的页没有直接退出入口时，先滚动到底一次，再按「切换账号 / 更换账号 / 登录其他账号 / 添加账号」→「账号与安全 / 账号管理 / 安全中心」→「系统设置 / 设置」分层导航，最多 4 层；兼容 DOM 确认弹层与原生 JS confirm（退出当前账号 / 更换账号 / 切换账号）；只点安全白名单文字，**绝不点注销账号、删除账号、解绑手机、修改密码、退出应用**；默认短信登录支持更多「密码登录 / 使用密码登录 / 用户名登录」切换标签。**v1.11.2 修复登录助手账号框识别**：账号框支持输入框旁的自定义占位文字（如「请输入账号 / 手机号」），优先当前屏幕内、与密码框同一表单 / 字段组且紧邻密码框上方的输入框；页面同时渲染「账号登录 / 手机登录」两套表单时忽略屏幕外隐藏表单与隐藏验证码；登录按钮优先密码框下方同一列，避免误点页头「登录」入口；登录后表单消失且页面不再出现「请登录」即可确认成功。**v1.11.1 修复账号管家输入框弹出系统保存密码与反复人脸/指纹验证问题**：账号管家与登录助手取消全部系统锁屏 / 生物识别验证（打开即用），输入框彻底退出系统自动填充，不再弹出手机里其他应用保存的账号密码，选择后也不会再触发验证导致对话框被关闭。**v1.11.0 新增「账号管家」与内置浏览器「账号」登录助手**：在独立「账号管家」里按网站收录并保存多个账号密码（独立 `vault.db`，Android Keystore AES-256-GCM 加密，窗口禁止截屏）；内置浏览器工具栏新增「账号」第 5 键，按站点显示账号列表，选一个账号即可完成「未登录直接登录 / 已登录先退出再登录」；首版适配器采用**通用文字识别**（底部「我 / 我的」、顶部「登录 / 立即登录」、「退出登录」、密码登录表单），仅对 HTTPS 且同主机页面自动填写，不读取 / 导出 Cookie，遇到验证码、未勾选协议、多个候选或找不到入口会停下提示，不绕过验证不重试。**v1.10.0 新增「悬浮收图」**：在系统其他浏览器里长按复制图片地址，点悬浮球（或收图面板按钮）读取一次剪贴板，把图片收进软件内「收图夹」（最多 500 张），再复用选图页的筛选、首尾连选、按宽度、排序、保存到相册与打包 ZIP；只在点击时读取、不自动扫描网页 / 不截屏录屏 / 不使用无障碍 / 不后台轮询剪贴板。软件内压缩包面板提供「多选 / 导入漫藏 / 追加章节 / 定位导入 / 导入相册」五个入口：默认单选可把单个 ZIP 送入漫藏 V1 单话导入（可新建漫画或插入任意位置）；「追加章节」在漫藏 3.6.0+ 默认直接拉起漫藏「选择要追加的作品」页（总选书模式 `SELECT_BOOK`，不用输入书名），用户点选已有作品后追加到末尾，开启多选后按勾选顺序把多个 ZIP 批量追加为多话（不合并压缩包）；「定位导入」调用漫藏 V3 一键定位导入，在 3.51+ 同样免输书名进入漫藏选书页，并按 ZIP 文件名话号找空位插入；旧版漫藏仅在用户明确选择后回退到输入书名方式。多选「导入相册」可把多个 ZIP 一次另存到所选文件夹。纯本地运行，不上传任何数据；零第三方依赖，只用了 Android 框架自带 API。
 
-> Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. **v1.11.0 adds an encrypted Account Vault and in-browser login assistant**: store per-site accounts in an independent `vault.db` (Android Keystore AES-256-GCM, device-screen-lock verification, FLAG_SECURE), then use the fifth toolbar button `账号` to switch accounts (log out first if needed) via generic visible-text recognition on HTTPS same-host pages; stops on captcha, unchecked agreement, ambiguous or missing entries, never reads/exports cookies. **v1.10.0 adds cross-browser collection**: long-press-copy an image address in another browser, tap the floating ball (or the panel button) to read the clipboard once, collect up to 500 verified images in the in-app "收图夹", then reuse the picker's filtering, first/last range select, width grouping, sorting, gallery save and ZIP packing. ZIPs stored in the app are managed in the archive panel: `多选` (default off = single) / `导入漫藏` (V1 single-chapter import, insert or create) / `追加章节` (V2 append to an existing book; on Mancang 3.6.0+ opens Mancang's book picker via `SELECT_BOOK`, single or batch in selection order) / `导入相册` (save ZIP copies). Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
+> Android image scraper: open any page in the built-in WebView, list every image on it (lazy-load / srcset / CSS background / blob / data URI), reorder and select in bulk, then save to gallery with custom names or export a ZIP. **v1.11.0 adds an encrypted Account Vault and in-browser login assistant**: store per-site accounts in an independent `vault.db` (Android Keystore AES-256-GCM, device-screen-lock verification, FLAG_SECURE), then use the fifth toolbar button `账号` to switch accounts (log out first if needed) via generic visible-text recognition on HTTPS same-host pages; stops on captcha, unchecked agreement, ambiguous or missing entries, never reads/exports cookies. **v1.10.0 adds cross-browser collection**: long-press-copy an image address in another browser, tap the floating ball (or the panel button) to read the clipboard once, collect up to 500 verified images in the in-app "收图夹", then reuse the picker's filtering, first/last range select, width grouping, sorting, gallery save and ZIP packing. **v1.13.0 adds Mancang V3 one-click positioning import**: ZIPs stored in the app are managed in the archive panel: `多选` (default off = single) / `导入漫藏` (V1 single-chapter import, insert or create) / `追加章节` (V2 append to the end of an existing book; on Mancang 3.6.0+ opens Mancang's book picker via `SELECT_BOOK`, single or batch in selection order) / `定位导入` (V3 one-click positioning; on Mancang 3.51+ opens Mancang's book picker via `SELECT_BOOK`, inserts each ZIP at the vacant chapter slot parsed from its filename chapter number without shifting existing chapters) / `导入相册` (save ZIP copies). Tasks are tracked in SQLite with progress, auto-retry and resume; also supports in-app verified self-update. No third-party libraries, no telemetry.
 
-**当前版本：v1.12.2**（versionCode 21）
+**当前版本：v1.13.0**（versionCode 22）
 
 ## 下载安装
 
-- 最新安装包：**`apk/WebImageGrab-v1.12.2.apk`**（历史版本 `apk/WebImageGrab-v1.12.1.apk`、`v1.12.0.apk`、`v1.11.2.apk`、`v1.11.1.apk`、`v1.11.0.apk`、`v1.10.0`、`v1.9.0`、`v1.8.1`、`v1.8.0`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
+- 最新安装包：**`apk/WebImageGrab-v1.13.0.apk`**（历史版本 `apk/WebImageGrab-v1.12.2.apk`、`v1.12.1.apk`、`v1.12.0.apk`、`v1.11.2.apk`、`v1.11.1.apk`、`v1.11.0.apk`、`v1.10.0`、`v1.9.0`、`v1.8.1`、`v1.8.0`、`v1.7.0`、`v1.6.0`、`v1.5.0`、`v1.4.0`、`v1.3.0`、`v1.2.0`、`v1.1.3`、`v1.1.2`、`v1.1.1`、`v1.0`）
 - 传到手机/平板点开安装；首次安装按提示允许「安装未知来源应用」。
-- GitHub Release：[v1.12.2](https://github.com/qyl123665408/web-image-grab/releases/tag/v1.12.2)（APK 与 `update.json` 附件，SHA-256 `b6a0d1e50f21b906dafa554fb5ce5affef523273e7f324b4525dc23863762925`）。
-- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 212.6 KB（217693 字节）。
+- GitHub Release：[v1.13.0](https://github.com/qyl123665408/web-image-grab/releases/tag/v1.13.0)（APK 与 `update.json` 附件，SHA-256 `c95a5ffa44c7db4c691c8382c38f6be61396d88c9fdf49a895066f84c6c3e662`）。
+- 支持 Android 8.0 及以上（minSdk 26），targetSdk 34，安装包约 216.6 KB（221789 字节）。
 
 > ⚠️ v1.0 与 v1.1+ 签名证书不同：如果你装过 v1.0，需要先卸载旧版再手动装新版。从 v1.1 起签名密钥固定保存在 `keystore/`，之后所有版本都可用应用内更新直接覆盖安装（数据库增量升级，保留历史下载记录）。
 
@@ -63,15 +63,20 @@
   - v1.12.2 自定义标签修复：识别文字改为遍历页面文本节点，不再依赖 `a/button/div/span` 等标准标签名，兼容 uni-app（`<uni-view>` / `<uni-text>` / `<uni-button>`）、Vant、Taro 等自定义组件页面；「退出登录」「系统设置」「更换账号」「我的」等入口与登录页提交按钮、退出确认弹层按钮均可识别；登录按钮候选先剔除位于密码框上方的页头「登录」入口，折叠下方的按钮会先滚动再点击；账号 / 密码框逻辑保持不变，兼容 uni-app 独立占位层。
   - v1.12.1 真实站点修复：我的页 / 设置页异步渲染时，找不到账号入口会每隔 0.6 秒重试，最多 16 次（约 10 秒），不再一次探测为空就失败；整页容器 class 带 dialog/alert/sheet 等字样时不再被误判成弹层而过滤掉「退出登录」「系统设置」；停在系统设置等二级页启动切换时，初始检查会自动返回同站上一页（最多 2 次）再继续；登录按钮优先当前屏幕内按钮，并过滤被 overflow 裁剪、排在屏幕外或被其他元素遮挡的隐藏登录按钮，避免「没有唯一确定登录按钮」。
   - 安全边界：找不到入口、候选不唯一、验证码输入 / 图形滑块 / 未勾选同意协议 / 短信二次验证、页面显示账号或密码错误，都会立即停下并在状态条说明原因，交给用户手动完成；每次切换只执行一次，不自动重试；取消、退后台或页面跳到非 HTTPS / 其他站点立即停止；若已退出但后续登录失败，提示「已退出当前账号，但自动登录未完成：…」；状态条显示进度与结果（运行中可「取消」，结束可「关闭」），不影响已保存图片、ZIP 与下载任务。
-- **软件内压缩包（v1.5.0；v1.7.0 增加 V1 导入漫藏；v1.8.0 顶部统一入口 + 单选 / 多选；v1.9.0 增加 V2 追加章节；v1.10.0 追加章节支持免输书名的总选书模式）**：
+- **软件内压缩包（v1.5.0；v1.7.0 增加 V1 导入漫藏；v1.8.0 顶部统一入口 + 单选 / 多选；v1.9.0 增加 V2 追加章节；v1.10.0 追加章节支持免输书名的总选书模式；v1.13.0 增加 V3 定位导入并支持漫藏内选书）**：
   - 底部「压缩包」入口，列出保存在软件内的 ZIP：文件名、图片数量、大小、打包时间；v1.8.1 修复条目较多时向下滑动被后台刷新弹回顶部的问题（数据未变不重绘、滚动中暂停刷新、刷新后保持当前可见位置）；
-  - 面板顶部横向四按钮：**`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `追加章节` / `导入相册`**；每次打开面板、关闭面板或退出选择模式后「多选」都回到默认关闭（单选）；点条目仍可「分享给其他应用」或「删除软件内压缩包」（删除不影响已导出的文件）；
-  - **`导入漫藏`（V1，仅单选）**：只选 1 个压缩包 → 按漫藏 V1 单话导入协议（`com.mancang.shelf.action.IMPORT_CHAPTER_V1`）用显式 Intent + `ClipData` 把软件内 ZIP 的 `content://com.doubao.imagegrab.files/exports/<文件名>` 临时授权送入漫藏确认页，可在漫藏里新建漫画或插入已有漫画任意位置；成功后按回执提示实际导入张数，取消 / 重复 / 格式不符 / 权限不足 / 空间不足 / 忙碌 / 失败 / 结果未确认均有对应提示；兼容正式版 `com.mancang.shelf` 与调试版 `com.mancang.shelf.debug`；开启「多选」时点它只提示改用「追加章节」，不会再把多个 ZIP 导出到文件夹；
+  - 面板顶部横向五按钮：**`☐ 多选`（开关，默认关 = 单选）/ `导入漫藏` / `追加章节` / `定位导入` / `导入相册`**；每次打开面板、关闭面板或退出选择模式后「多选」都回到默认关闭（单选）；点条目仍可「分享给其他应用」或「删除软件内压缩包」（删除不影响已导出的文件）；
+  - **`导入漫藏`（V1，仅单选）**：只选 1 个压缩包 → 按漫藏 V1 单话导入协议（`com.mancang.shelf.action.IMPORT_CHAPTER_V1`）用显式 Intent + `ClipData` 把软件内 ZIP 的 `content://com.doubao.imagegrab.files/exports/<文件名>` 临时授权送入漫藏确认页，可在漫藏里新建漫画或插入已有漫画任意位置；成功后按回执提示实际导入张数，取消 / 重复 / 格式不符 / 权限不足 / 空间不足 / 忙碌 / 失败 / 结果未确认均有对应提示；兼容正式版 `com.mancang.shelf` 与调试版 `com.mancang.shelf.debug`；开启「多选」时点它只提示改用「追加章节」或「定位导入」，不会再把多个 ZIP 导出到文件夹；
   - **`追加章节`（V2，漫藏 3.2.0+；3.6.0+ 默认总选书）**：不需要打开「多选」也有单章能力——未开多选 = 单选 1 个 ZIP 追加 1 话；开启「多选」= 逐条勾选多个 ZIP，**按勾选顺序**批量追加为多话到**同一本已有作品**末尾（不合并 ZIP，每个 ZIP 仍是一话）；不需要先把 ZIP 导出到文件夹；
     - 点「确认追加章节」时先探测漫藏版本：**漫藏 3.6.0（versionCode 12）及以上**直接发送 `SELECT_BOOK=true`（不传 `BOOK_TITLE`），拉起漫藏「选择要追加的作品」页——搜索框为空、不自动选中任何作品、只列已有作品，用户搜索并点选目标作品后进入预览确认；不再弹出书名输入框；
     - **旧版漫藏 3.2.0～3.5.0**：先弹说明提示升级到 3.6.0，仅在用户明确点「仍用旧版方式（输入书名）」后才回退到书名输入框（必填、最多 200 字符，输入首尾空白 / 控制字符自动清理），按书名搜索已有作品；旧版不会自动升级或静默回退；未安装 / 仅安装调试版时给出对应提示（仅安装调试版时自动改用 `com.mancang.shelf.debug`）；
     - 协议：Action `com.mancang.shelf.action.APPEND_CHAPTERS_V2`，显式组件 `com.mancang.shelf.ExternalBatchAppendActivity`；`Intent.data` / `Intent.type` 为空；文件全部放 `ClipData`（`ClipData.newRawUri` + addItem）并带 `FLAG_GRANT_READ_URI_PERMISSION`，最多 200 个 `content://` Uri；话名取 ZIP 文件名去扩展名随 `CHAPTER_TITLES` 发送，并附唯一 `REQUEST_ID`；总选书模式附 Boolean extra `com.mancang.shelf.extra.SELECT_BOOK=true`，不附 `BOOK_TITLE`；
     - 回执严格校验 `REQUEST_ID` 与状态/计数后弹窗显示：已追加（新增 X 话 · Y 张图片，部分重复时附跳过 Z 话）、章节已存在未重复追加（跳过重复章节 Z 话）、取消 toast；`invalid_input` / `busy` / `permission_denied` / `insufficient_space` / `failed`、回执缺失或编号不符统一按「追加结果未确认」提示回漫藏核对且不自动重试；
+  - **`定位导入`（V3 一键定位导入，漫藏 3.51 / versionCode 13+ 使用总选书）**：不需要打开「多选」也有单章能力——未开多选 = 单选 1 个 ZIP；开启「多选」= 逐条勾选多个 ZIP，**按勾选顺序**一次发送到**同一本已有作品**（最多 200 个，不合并压缩包，每个 ZIP 仍是一话）；不需要在抓图软件里输入书名，也不需要先把 ZIP 导出到文件夹；
+    - 点「确认定位导入」时先探测漫藏版本：**漫藏 3.51（versionCode 13）及以上且 V3 入口可用**时直接发送 `SELECT_BOOK=true`（不传 `BOOK_TITLE`），拉起漫藏「选择要一键定位导入的已有作品」页，由用户搜索并点选目标作品后进入预览；漫藏按每个 ZIP 文件名里的话号（如 `第05话 开端.zip` → 第 3 话 / `008.zip` → 第 8 话）找空位插入，**不新建作品、不覆盖已有章节、不顺延已有章节序号**；在预览页还可「更换目标作品」；需单话 ZIP / CBZ，文件名没有可识别话号、多话合集或与已有章节冲突的项由漫藏在预览页标出并需用户移除；
+    - **旧版漫藏 / 仅安装 V2 的版本**：不发送缺少 `BOOK_TITLE` 的 V3 请求；弹窗说明需要 3.51（versionCode 13）+，若漫藏支持 V2 则提供「改用追加章节」按钮一键转到末尾追加流程；仅安装调试版 `com.mancang.shelf.debug` 且支持 V3 选书时先确认再改用调试版；
+    - 协议：Action `com.mancang.shelf.action.ONE_CLICK_IMPORT_V3`，显式组件 `com.mancang.shelf.ExternalOneClickImportActivity`；`Intent.data` / `Intent.type` 为空；文件全部放 `ClipData`（`ClipData.newRawUri` + addItem）并带 `FLAG_GRANT_READ_URI_PERMISSION`，最多 200 个 `content://` Uri；总选书模式附 Boolean extra `com.mancang.shelf.extra.SELECT_BOOK=true`，不传 `BOOK_TITLE`、`CHAPTER_TITLES`、`CHAPTER_NUMBERS`，并附唯一 `REQUEST_ID`；不使用 `FLAG_ACTIVITY_NEW_TASK`，启动失败不自动重试；
+    - 回执字段与 V2 一致，严格校验 `REQUEST_ID` 与状态/计数后弹窗显示：已定位导入（新增 X 话 · Y 张图片，部分重复时附跳过 Z 话）、章节已存在未重复导入（跳过重复章节 Z 话）、取消 toast；`invalid_input` / `busy` / `permission_denied` / `insufficient_space` / `failed`、回执缺失或编号不符统一按「定位结果未确认」提示回漫藏核对作品空位与章节顺序且不自动重试；
   - **`导入相册`**：单选 = 选 1 个压缩包 → 系统文件选择器 `ACTION_CREATE_DOCUMENT` 另存；开启多选 = 勾选多个 → 选文件夹后逐个另存为独立 ZIP（同名 `_2`、`_3` 避让），全部成功提示「已保存 N 个压缩包到「文件夹」」，部分失败列出失败文件名；
   - 只读共享能力：其他应用通过 `content://com.doubao.imagegrab.files/exports/<文件名>`（临时 URI 授权）读取软件内 ZIP；后续可继续扩展图片与 ZIP 的对外导出协议。
 - **下载任务面板**：底部「下载任务」入口，`[相册]` / `[ZIP]` 类型标识，当前批次进度、每张图片的大小或失败原因；顶部汇总其他进行中 / 待处理任务；支持「仅重试失败项」「继续导出」「重试打包」「取消任务」「查看已完成」「历史批次」。
@@ -100,14 +105,14 @@
 4. 点底部「抓取图片」→ 网格里点图片勾选（左上角实时编号）；用顶部 `网页顺序▼` 切换排序模式、倒序、置顶、置底、撤销等，`筛选▼` 里可反选、区间选择、按序号表达式选择、仅看已选。想一次选中连续多张用「首尾连选」点首尾两张；想按原图宽度批量选同一宽度的图片用「按宽度」。
 5. 需要精细调整顺序：点底部「已选排序」→ 拖动 `≡` 或点选后置顶 / 置底 / 倒序。
 6. 点「保存到相册」或「打包 ZIP」→ 填写名称与起始编号、预览文件名；ZIP 可选默认存到软件内，或勾选「直接保存到相册/系统…」→ 开始保存 / 打包。
-7. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过。ZIP 完成后到相册的 `WebImageCatcher` 或底部「压缩包」查看。在「压缩包」面板中：不勾「多选」= 单选，选 1 个 ZIP 可点「导入漫藏」走 V1 单话确认页，点「追加章节」在漫藏 3.6.0+ 直接进入漫藏选择已有作品追加 1 话（旧版按提示选择是否输入书名），或点「导入相册」另存；点「多选」变蓝色后，可勾选多个 ZIP，点「追加章节」按勾选顺序把多个独立单话 ZIP 批量追加到同一本已有作品末尾（不合并；需漫藏 3.2.0+，3.6.0+ 免输书名），点「导入相册」可一次另存多个 ZIP 到所选文件夹。
+7. 在下载任务面板查看进度；失败项可重试或（ZIP）确认跳过。ZIP 完成后到相册的 `WebImageCatcher` 或底部「压缩包」查看。在「压缩包」面板中：不勾「多选」= 单选，选 1 个 ZIP 可点「导入漫藏」走 V1 单话确认页，点「追加章节」在漫藏 3.6.0+ 直接进入漫藏选择已有作品追加 1 话（旧版按提示选择是否输入书名），或点「导入相册」另存；点「多选」变蓝色后，可勾选多个 ZIP，点「追加章节」按勾选顺序把多个独立单话 ZIP 批量追加到同一本已有作品末尾（不合并；需漫藏 3.2.0+，3.6.0+ 免输书名），点「定位导入」在漫藏 3.51+ 直接进入漫藏挑选已有作品，按 ZIP 文件名话号找空位插入（不新建、不覆盖、不顺延，旧版可一键改用追加章节），点「导入相册」可一次另存多个 ZIP 到所选文件夹。
 
 ## 仓库结构
 
 ```
 apk/
-  WebImageGrab-v1.12.2.apk     最新安装包
-  WebImageGrab-v1.12.1.apk     及更早的历史版本
+  WebImageGrab-v1.13.0.apk     最新安装包
+  WebImageGrab-v1.12.2.apk     及更早的历史版本
 docs/
   软件功能说明.md              面向使用者的功能文档
   代码说明.md                  面向开发者的代码文档
@@ -137,6 +142,7 @@ source/
     FlowLayout.java           工具区窄屏自动换行布局（v1.6.0 新增）
     MancangV1.java            漫藏 V1 单话导入协议：Intent 构造与回执校验（v1.7.0 新增）
     MancangV2.java            漫藏 V2 批量追加章节协议：ClipData 多 URI、书名/话名/REQUEST_ID、SELECT_BOOK 总选书与严格回执校验（v1.9.0 新增，v1.10.0 扩展）
+    MancangV3.java            漫藏 V3 一键定位导入协议：ONE_CLICK_IMPORT_V3、ExternalOneClickImportActivity、ClipData 多 URI、SELECT_BOOK（v3.51+）与回执解析（v1.13.0 新增）
     CollectStore.java         收图夹 SQLite 存储与私有缩略图缓存（最多 500 张，v1.10.0 新增）
     ClipboardImageParser.java 剪贴板图片地址解析、规范化与去重（v1.10.0 新增）
     ImageUrlValidator.java    图片地址校验（仅本应用 UA / Cookie，不伪造 Referer，分类失败原因；v1.10.0 新增）
@@ -174,13 +180,13 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 ```json
 {
-  "versionCode": 21,
-  "versionName": "1.12.2",
+  "versionCode": 22,
+  "versionName": "1.13.0",
   "apkUrls": [
-    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.12.2.apk",
-    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.12.2.apk"
+    "https://gcore.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+    "https://fastly.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+    "https://cdn.jsdelivr.net/gh/qyl123665408/web-image-grab@main/apk/WebImageGrab-v1.13.0.apk",
+    "https://raw.githubusercontent.com/qyl123665408/web-image-grab/main/apk/WebImageGrab-v1.13.0.apk"
   ],
   "apkUrl": "……（兼容旧版，等于 apkUrls[0]）",
   "apkUrlFallback": "……（兼容旧版，等于 apkUrls[1]）",
@@ -190,7 +196,7 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 ```
 
 5. `git add / commit / push`。
-6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.12.2`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.12.2.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
+6. 在 GitHub 创建与 `versionName` 同名的 Release（如 `v1.13.0`），上传新版 `update.json` 和 `apk/WebImageGrab-v1.13.0.apk` 两个附件。老版本 App 下次启动（或点「检查更新」）就会看到新版本。
 
 说明：
 
@@ -222,13 +228,15 @@ App 只认 `update.json`，发新版按以下步骤（详细说明见 [docs/代�
 
 v1.10.0 新增的四项均为「悬浮收图」所需：不申请存储、相册、无障碍、截屏 / 录屏或后台定位权限；不自动扫描网页、不后台轮询剪贴板。
 v1.11.0 曾新增 `USE_BIOMETRIC` 用于系统验证；v1.11.1 起账号管家与登录助手不再要求锁屏 / 人脸 / 指纹验证，该权限已从清单移除。账号与密码仍使用系统 Keystore 加密保存在独立 `vault.db`，不申请存储 / 无障碍 / 截屏录屏 / 后台定位权限，不读取或导出浏览器 Cookie；`VaultActivity` 设为 `exported=false`，不向外部应用开放。
+v1.13.0 的「定位导入」复用既有只读 Provider 的临时 URI 授权与 `<queries>` 包可见性声明，不新增权限、不改数据库。
 v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运行权限：
 - v1.8.1 仅修复长列表滚动刷新问题，不新增权限、不改数据库、不改任何既有功能；
-- v1.8.0 只新增 manifest `<queries>`（声明两个漫藏包名，Android 11+ 包可见性用，不是权限），当时用于检测漫藏是否安装并提供「打开漫藏」引导（v1.9.0 已移除「打开漫藏」与读取应用列表授权逻辑，`<queries>` 保留用于查找漫藏 V2 追加入口）；相册另存走系统文件夹选择器（SAF）临时授权，复制原始 ZIP 字节，不申请存储权限；
+- v1.8.0 只新增 manifest `<queries>`（声明两个漫藏包名，Android 11+ 包可见性用，不是权限），当时用于检测漫藏是否安装并提供「打开漫藏」引导（v1.9.0 已移除「打开漫藏」与读取应用列表授权逻辑，`<queries>` 保留用于查找漫藏 V2 / V3 导入组件）；相册另存走系统文件夹选择器（SAF）临时授权，复制原始 ZIP 字节，不申请存储权限；
 - v1.7.0 的「导入漫藏」复用既有只读 Provider `com.doubao.imagegrab.files` 的临时 URI 授权（`ClipData` + `FLAG_GRANT_READ_URI_PERMISSION`），不申请新权限；v1.6.0 的首尾连选与按宽度分组仅在内存中临时计算（原图尺寸探测复用既有缩略图读取通道，不额外申请存储权限）；浏览记录与书签保存在应用私有 SQLite（`browser.db`）；软件内 ZIP 压缩包保存在应用私有目录 `files/exports/`，不占相册；可选另存仍使用系统文件选择器（SAF）授权，分享给其他应用通过只读 Provider 的临时 URI 授权完成。
 
 ## 更新记录
 
+- **v1.13.0**：接入漫藏一键定位导入接口 V3，压缩包面板顶部新增「定位导入」入口（第五个按钮，布局适配 12sp 字号）。① 点击「定位导入」后先探测漫藏版本与 V3 组件：漫藏 3.51（versionCode 13）及以上且 `ExternalOneClickImportActivity` 可解析时，直接发送 `SELECT_BOOK=true`（不传 `BOOK_TITLE`、`CHAPTER_TITLES`、`CHAPTER_NUMBERS`），拉起漫藏「选择要一键定位导入的已有作品」页，由用户在漫藏内挑选已有漫画后进入预览；无需在抓图软件里输入书名，也不新建作品。② 单选 = 1 个 ZIP，开启「多选」= 按勾选顺序发送最多 200 个独立 ZIP（不合并）；协议使用 Action `com.mancang.shelf.action.ONE_CLICK_IMPORT_V3`、显式组件、`ClipData`（`newRawUri` + addItem）、`FLAG_GRANT_READ_URI_PERMISSION`、`Intent.data/type` 为空、`REQUEST_ID`，不使用 `FLAG_ACTIVITY_NEW_TASK`；失败不自动重试。③ 漫藏按 ZIP 文件名话号在所选作品找空位插入，不覆盖已有章节、不顺延已有章节；回执字段与 V2 一致，复用严格解析，弹窗区分已定位导入（新增 X 话 · Y 张图片、部分重复跳过 Z 话）、全部重复未导入（跳过 Z 话）、取消、`invalid_input` / `busy` / `permission_denied` / `insufficient_space` / `failed` 与结果未确认。④ 旧版漫藏不发送缺少 `BOOK_TITLE` 的 V3 请求：弹窗说明需要 3.51+，若漫藏支持 V2 则提供「改用追加章节」一键转入末尾追加；仅调试版支持 V3 选书时先确认再改用 `com.mancang.shelf.debug`。⑤ 保留「追加章节」V2（3.6.0+ 总选书追加末尾）与「导入漫藏」V1 单话导入；「导入漫藏」在多选时提示改用「追加章节」或「定位导入」；不改数据库、不新增权限。真机（平板，漫藏 3.51）用 V1 建立测试作品后，多选「第03/04/02话」ZIP 经「定位导入」在漫藏选书页选中测试作品 → 预览显示三话空位插入 → 导入完成「新增 3 话 · 3 张图片」→ 返回抓图弹窗一致，漫藏目录核对为第一话 开端、第二话 空位、第三话 冲突、第四话 空位；再测重复章节 ZIP：漫藏预览「全部重复 1 项」→ 返回抓图弹窗「章节已存在，未重复导入」；另回归「追加章节」仍能直接打开漫藏「选择要追加的作品」页。
 - **v1.12.2**：修复 uni-app 等自定义标签网页完全识别不到「退出登录 / 登录」的问题。根因是 `findExact` / `findLoginButton` / `findPasswordTab` / `findLogoutConfirm` 的候选白名单只有 `a/button/div/span/...` 等标准标签，而 uni-app 页面用 `<uni-view>`、`<uni-text>`、`<uni-button>`（输入框内部仍是原生 `<input>`，所以账号密码框能找到，但退出、设置、登录按钮全部找不到）。现在 `findExact` 用 `TreeWalker` 遍历所有文本节点（不依赖标签名），并通过 `clickableTarget` 把文字提升到 `<uni-button>` / `<van-button>` / `<taro-button-core>` / `.btn` 等可点击容器（排除 `btn-group` / `button-wrap` 等包裹层）；`findLoginButton`、`findPasswordTab` 兜底、`findLogoutConfirm` 同步支持自定义标签；登录按钮先剔除完全位于密码框上方的页头「登录」入口，再按视口优先评分，折叠下方的按钮滚动后点击；严格遮挡过滤为空时回退到「文案 + 尺寸 + 可用」候选；脚本内部版本升到 6。无头用例 `login_helper_test6.html`（仿 uni-app 我的页 / 登录页 / 设置页 / 密码登录切换 / 登录入口 / 自定义确认弹层）与 test3–5 回归全部通过；平板仿 uni-app HTTPS Mock 真机验收「未登录 → alpha」「alpha → 退出 → 自定义确认弹层 → 登录页 → beta」全流程成功。
 - **v1.12.1**：修复真实站点登录助手三类识别失败。① 我的页 / 二级页异步渲染：`click_account_action` 无结果时不再立即失败，最多重试 16 次（约 10 秒，状态条显示「正在等待页面加载退出登录 / 切换账号入口…」），期间页面若出现退出、登录表单或确认弹层立即转入对应流程；`AFTER_CLICK_ME` / `WAIT_ACCOUNT_NAV` 超时放宽到 30 秒。② 弹层误判：新增 `isOverlayNode` / `overlayAncestor`，只有 role=dialog/alertdialog、aria-modal=true，或 class/id 命中关键词且 fixed/absolute 定位 / 不占满整屏的浮层才算弹层，避免整页容器 class 含 dialog/alert/sheet 时把页面上的「退出登录」「系统设置」整体过滤；`findLogoutConfirm` 同步改用该判定；`AFTER_CLICK_ME` 也优先处理可见退出确认弹层。③ 初始检查无任何入口且同站历史可回退时自动 `goBack()`（最多 2 次）再查，解决停在「系统设置」二级页启动切换直接报错；初始检查超时放宽到 30 秒。④ 登录按钮：`isVisible` 增加 `isClippedOut`（overflow hidden/clip 裁剪判定）；`findLoginButton` 优先视口内候选、过滤被遮挡（`elementFromPoint` 中心点不是自己或子孙/祖先）的按钮；新增「登入 / 登录账号 / 登录帐号 / 确认登录 / 安全登录」按钮文字与「帐号登录 / 帐号登陆」切换标签；`fillFailureMessage` 区分「没有找到登录按钮」与「匹配到多个登录按钮」；失败信息带候选数量便于排查。⑤ `norm` 去除零宽字符（U+200B–200D / U+2060 / U+FEFF）。不改数据库与权限，直接覆盖安装即可。
 - **v1.12.0**：提前适配常见退出登录 / 切换账号路径。① 我的页没有直接退出 / 登录入口时，先滚动到底一次（兼容懒加载），再按「切换账号 / 更换账号 / 登录其他账号 / 添加账号」→「账号与安全 / 账号管理 / 账户与安全 / 安全中心」→「系统设置 / 设置」分层导航，最多 4 层，记录并跳过已点类别；入口按列表项 / 当前视口 / 顶栏降权评分，多个分不清就停止。② 兼容 DOM 确认弹层与原生 JS confirm（消息含退出登录 / 退出当前账号 / 切换账号 / 更换账号等），只在用户点击切换后自动确认；`click_logout_confirm` 扩展确认文案，且不再把确认弹层里的退出按钮当作页面已登录标记。③ 文字白名单只包含安全退出/切换/账号安全/设置类词；**绝不点击注销账号、删除账号、解绑、修改密码、退出应用、取消等危险/歧义入口**。④ 密码登录切换识别 `密码登陆 / 账号登陆 / 密码 / 账号登录 / 使用密码登录 / 用密码登录 / 用户名登录`；顶部没有登录入口时兼容屏幕中部登录入口。⑤ 不改数据库、权限、账号库加密与既有抓图/下载/压缩包/漫藏/收图夹功能。通用设计与测试清单见 `docs/通用登录与账号切换适配参考.md`。直接覆盖安装即可。
@@ -265,6 +273,7 @@ v1.8.1、v1.8.0、v1.7.0、v1.6.0、v1.5.0 和 v1.4.0 都没有新增任何运�
 - [x] 接入漫藏批量追加章节 V2：新增「追加章节」入口（单选=单章、多选=按勾选顺序批量追加到同一本已有作品），书名输入、ClipData 多 URI、REQUEST_ID 与回执严格校验，保留 V1 单话导入与多选导入相册（v1.9.0）
 - [x] 悬浮窗跨浏览器收图：悬浮球 + 收图面板 + 读一次剪贴板 + 收图夹（上限 500）+ 复用选图页保存相册 / 打包 ZIP；追加章节接入漫藏 3.6.0+ `SELECT_BOOK` 总选书模式（免输书名直接选书），旧版仅在明确选择后回退输入书名（v1.10.0）
 - [x] 账号管家 + 内置浏览器登录助手：独立加密 `vault.db`、「账号」第 5 键与登录助手面板、通用文字识别账号切换、退出确认与登录核对、验证码 / 协议 / 错误 / 多候选安全停下（v1.11.0）；v1.11.1 移除锁屏验证并彻底关闭输入框系统自动填充；v1.11.2 增强自定义占位 / 隐藏双表单 / 页头登录按钮干扰下的账号框与登录按钮识别，并兼容「我的」页不直接显示退出登录的站点；v1.12.0 支持「我的页 → 系统设置 → 更换账号 / 退出登录」和「我的页 → 账号与安全 → 退出登录」分层导航、JS confirm 切换账号确认、更多密码登录切换标签与危险入口保护；v1.12.1 针对真实站点补齐异步页面等待重试、整页容器弹层误判、从系统设置二级页自动返回、登录按钮被隐藏表单按钮干扰时的视口优先与裁剪/遮挡过滤；v1.12.2 修复 uni-app 等自定义标签页面（`uni-view` / `uni-text` / `uni-button` 等）识别不到退出登录、设置入口、登录按钮与确认弹层按钮的问题，并避免误点页头登录入口
+- [x] 接入漫藏一键定位导入 V3：新增「定位导入」入口（单选 / 多选，最多 200 个 ZIP 不合并），漫藏 3.51+ 通过 `SELECT_BOOK` 在漫藏内挑选已有作品，按 ZIP 文件名话号找空位插入（不新建、不覆盖、不顺延）；旧版说明原因并可一键改用「追加章节」（v1.13.0）
 - [ ] 账号适配器增强：更多站点专属「我的」页与登录表单结构、密码错误自动纠正前的手动确认、账号库导入导出（仅在用户明确授权下）
 - [ ] 外部软件接口：图片与 ZIP 的统一导出协议、图片 endpoint / 分享入口扩展（v1.5.0 已预留 ZIP 只读共享地址，v1.7.0 已接入漫藏 ZIP 导入）
 - [ ] 高清候选选择：`srcset` 尺寸/像素密度正确解析（含带逗号 URL）、同组多尺寸默认选最大、长按大图预览
